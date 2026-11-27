@@ -43,6 +43,12 @@ def test_staged_hook_uses_unmodified_neighbor_and_reports_actionable_locations(t
     assert 'Semantic DRY divergent' in warn.stdout and 'replay.py:1' in warn.stdout and 'train.py:1' in warn.stdout
     block = hook(tmp_path, '--block', 'divergent')
     assert block.returncode == 1 and 'prefix omits' in block.stdout, block.stderr
+    same = hook(tmp_path, '--block', 'same', 'divergent',
+                judge=JUDGE.replace("verdict='divergent'", "verdict='same'"))
+    assert same.returncode == 1 and 'Semantic DRY same' in same.stdout, same.stderr
+    shared = hook(tmp_path, '--block', 'same', 'divergent',
+                  judge=JUDGE.replace("verdict='divergent'", "verdict='independent'"))
+    assert shared.returncode == 0, shared.stderr
     malformed = hook(tmp_path, '--report-only', judge='print("[]")')
     assert malformed.returncode != 0 and 'one verdict per pair' in malformed.stderr
 

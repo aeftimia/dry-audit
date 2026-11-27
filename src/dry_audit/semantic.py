@@ -233,7 +233,14 @@ Calling a shared helper, reading its result, or using a shared constant is reuse
 the shared definition already fixes both sites, that fact alone merits neither same nor divergent.
 Check whether the callers independently choose policy-bearing arguments, defaults, filters or
 transformations outside that definition. A replay can use the same helper on the wrong population.
-For same, name the independently implemented rule at each site. For divergent, name the evidence
+For same, require two actual implementations of a rule whose results must stay in sync. Quote
+the decision-bearing expression from each marked site and explain a concrete rule change that
+would require editing both. If a single edit to a shared helper or constant suffices, return
+independent. Two calls to the same helper with caller-local inputs are independent unless the
+callers themselves duplicate a policy-bearing selection or transformation. A definition and
+one of its uses are independent. Routine scaffolding and ordinary library calls are independent
+unless the marked expressions independently encode a shared project rule. If any member of a
+cluster fails this standard, do not report same for the entire pair. For divergent, name the evidence
 that both sites promise the same result for the same operation, and trace an input where they break
 that promise. Calling a constructor, parser, CLI builder or HTTP client from unrelated operations
 is ordinary reuse. Reading current state and requesting a state change have different contracts.

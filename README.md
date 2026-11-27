@@ -65,8 +65,9 @@ With candidate pairs, the hook sends the selected evidence to `gpt-5.4` using
 local command after `--judge`. No candidates means no judge invocation.
 The default policy reports same and divergent computations. Pre-commit
 uses verbose output so warnings appear even when the commit succeeds.
-Set hook `args: [--block, divergent]` to stop divergent pairs; add `same`
-to stop equivalent computations as well. Missing credentials, malformed
+Set hook `args: [--block, same, divergent]` to stop independent implementations
+of a shared rule, whether they currently agree or diverge. An accepted scoped
+`dry-ok` explanation clears either verdict. Missing credentials, malformed
 verdicts, and a single pair exceeding the byte limit fail both policies.
 The default reviews up to 240 pairs per commit, prioritizing exact copies and
 then closest neighbors, and prints the omitted count if more qualify. The hook
