@@ -23,6 +23,11 @@ def test_live_same_divergent_and_independent_policies():
         ('Check launch preflight and report launch validation results.',
          "process = subprocess.run(['bash', driver], env={'CHECK_ONLY': '1'})",
          'return refuse(driver_launch(root, remote, deadline, settings))', 'independent'),
+        ('Represent successful validation and its exception outcome.',
+         'guard = dict(refused=False)', 'guard = dict(refused=True, reason=str(error))', 'independent'),
+        ('Score with the generation flag supplied by the row or live sampler.',
+         'result = score(raw, truncated=scored_as_cut_off(old))',
+         'result = score(raw, truncated=truncated)', 'independent'),
     ]
     pairs = [[[dict(path=f'example_{i}.py', line=1, scope='example', purpose=purpose, code=code)]
               for i, code in enumerate((a, b))] for purpose, a, b, _ in cases]

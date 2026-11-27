@@ -251,6 +251,13 @@ one of its uses are independent. Apply these checks before either positive verdi
 - An adapter running a shell command in validation mode and an entry point reporting the result
   of a launch validator are independent unless both marked expressions implement the same check.
   Trace the actual decision at each site, not the common downstream purpose.
+- A successful outcome and its exception handler are complementary branches. Different results
+  on disjoint preconditions are not divergence. A validator rejecting a mismatch with a saved
+  approval is also independent of the statement that wrote that approval: refusal is its job.
+- Forwarding a policy input computed elsewhere does not implement the policy. In particular,
+  forwarding persisted generation metadata and forwarding fresh sampler metadata into the same
+  scoring helper are independent unless the caller itself reimplements the same derivation or
+  violates an explicit replay contract. A helper and its direct consumer are independent.
 Routine scaffolding and ordinary library calls are independent
 unless the marked expressions independently encode a shared project rule. If any member of a
 cluster fails this standard, do not report same for the entire pair. For divergent, name the evidence
