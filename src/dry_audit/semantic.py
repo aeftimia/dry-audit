@@ -70,17 +70,21 @@ def module_bindings(tree, path):
 
 def computations(path, source, tree, bindings):
     purpose = ast.get_docstring(tree)
-    scopes = {tree: ('<module>', bindings, None)}
+    scopes = {tree: ('<module>', bindings, None, frozenset())}
     lines = source.splitlines()
     for node in ast.walk(tree):
-        scope, visible, contract = scopes[node]
+        scope, visible, contract, forwarded = scopes[node]
         if isinstance(node, SCOPES):
             scope = '<lambda>' if isinstance(node, ast.Lambda) else node.name
             contract = None if isinstance(node, ast.Lambda) else ast.get_docstring(node)
             shadowed = {name for child in ast.iter_child_nodes(node) for name in bound_names(child)}
             visible = {name: target for name, target in visible.items() if name not in shadowed}
+            forwarded = frozenset()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                writes = {name for statement in node.body for name in bound_names(statement)}
+                forwarded = {arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)} - writes
         for child in ast.iter_child_nodes(node):
-            scopes[child] = scope, visible, contract
+            scopes[child] = scope, visible, contract, forwarded
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Return)) and isinstance(
                 node.value, (ast.Call, ast.BinOp, ast.Compare, ast.ListComp, ast.DictComp, ast.Subscript)):
             # A lambda/comprehension inside this statement can also shadow a module binding.
@@ -95,7 +99,16 @@ def computations(path, source, tree, bindings):
                     func = func.value
                 if isinstance(func, ast.Name) and func.id in visible and func.id not in hidden:
                     targets.add('.'.join((visible[func.id], *reversed(attrs))))
+            delegation = None
+            value = node.value
+            plain_result = isinstance(node, ast.Return) or (
+                isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name))
+            if (plain_result and isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                    and value.func.id in visible and not value.keywords
+                    and all(isinstance(arg, ast.Name) and arg.id in forwarded for arg in value.args)):
+                delegation = (visible[value.func.id], tuple(arg.id for arg in value.args))
             yield dict(path=path, line=node.lineno, end_line=node.end_lineno, scope=scope, code=ast.unparse(node), targets=targets,
+                       delegation=delegation,
                        purpose=purpose[:500] if purpose is not None else None,
                        scope_doc=contract[:500] if contract is not None else None,
                        context='\n'.join(lines[max(0, node.lineno-4):node.end_lineno+1]))
@@ -126,6 +139,9 @@ def index_computations(sources):
                       if path in script] for path in sources if path.endswith('.py')}
     for members in groups.values():
         for unit in members:
+            delegation = unit['delegation']
+            if delegation is not None and len(definitions[delegation[0]]) != 1:
+                unit['delegation'] = None
             unit['callees'] = [definitions[name][0] for name in sorted(unit.pop('targets')) if len(definitions[name]) == 1]
             unit['launchers'] = callers[unit['path']]
     return groups
@@ -165,7 +181,13 @@ def retrieve(groups, selected, neighbors):
         sites = groups[a]
         index = selected[a]
         result.append([[sites[index]], sites[:index] + sites[index+1:]])
-    return result
+    return [pair for pair in result if not equivalent_delegation(pair)]
+
+
+def equivalent_delegation(pair):
+    """Recognize pure forwarding to one resolved helper across all cluster members."""
+    delegations = {site['delegation'] for cluster in pair for site in cluster}
+    return len(delegations) == 1 and None not in delegations
 
 
 def candidates(sources, focus, line, neighbors):

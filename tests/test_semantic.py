@@ -6,6 +6,19 @@ import pytest
 from dry_audit.semantic import candidates, review, review_batches
 
 
+@pytest.mark.parametrize(('other', 'reviewed'), [
+    ('return check(root)', False),
+    ('return check(root, strict=True)', True),
+    ('root = alternate\n    return check(root)', True),
+    ('check = alternate\n    return check(root)', True),
+])
+def test_only_equivalent_resolved_forwarding_is_omitted(other, reviewed):
+    source = {'gate.py': ('def check(root, strict=False):\n    return []\n'
+                          'def local(root):\n    problems = check(root)\n'
+                          f'def remote(root):\n    {other}\n')}
+    assert bool(candidates(source, 'gate.py', 4, 2)) is reviewed
+
+
 def test_statement_retrieval_groups_equivalent_copies_and_includes_module_scope():
     source = {'probe.py': "tasks = select_tasks('evaluation', limit=12)",
               'trainer.py': "def before():\n    tasks = stratified_limit(evaluation_tasks(), limit)",
