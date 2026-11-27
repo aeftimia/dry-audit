@@ -14,6 +14,15 @@ def test_live_same_divergent_and_independent_policies():
          'divergent'),
         ('Independent settings for a calendar and an event queue.', 'queue_limit = 12', 'months_in_year = 12',
          'independent'),
+        ('Validate the saved launch record.', 'problems = launch_problems(root)',
+         'return launch_problems(root)', 'independent'),
+        ('Normalize caller-supplied paths for filesystem operations.', 'root = Path(root)',
+         'root = Path(root)', 'independent'),
+        ('Compute total overhead from the start and end of a job.',
+         'before = 2 * ssh_wait + arm_wait', 'after = kill_wait + grace_wait', 'independent'),
+        ('Check launch preflight and report launch validation results.',
+         "process = subprocess.run(['bash', driver], env={'CHECK_ONLY': '1'})",
+         'return refuse(driver_launch(root, remote, deadline, settings))', 'independent'),
     ]
     pairs = [[[dict(path=f'example_{i}.py', line=1, scope='example', purpose=purpose, code=code)]
               for i, code in enumerate((a, b))] for purpose, a, b, _ in cases]

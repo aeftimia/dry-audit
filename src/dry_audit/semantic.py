@@ -238,7 +238,20 @@ the decision-bearing expression from each marked site and explain a concrete rul
 would require editing both. If a single edit to a shared helper or constant suffices, return
 independent. Two calls to the same helper with caller-local inputs are independent unless the
 callers themselves duplicate a policy-bearing selection or transformation. A definition and
-one of its uses are independent. Routine scaffolding and ordinary library calls are independent
+one of its uses are independent. Apply these checks before either positive verdict:
+- Two equivalent invocations of a shared helper are independent even when both enforce the same
+  policy. A hypothetical change to the helper's signature is irrelevant. Assigning the helper
+  result versus returning it is ordinary plumbing. Compare argument choices only if the current
+  callers explicitly promise matching policy-bearing inputs.
+- Routine conversion such as Path(root) is independent across callers. Adding expanduser() to
+  all callers would create a new policy; it does not demonstrate a duplicated existing rule.
+- Distinct terms of a larger calculation are independent. For example, a pre-launch duration
+  and a post-launch duration can both contribute to total billed time, but changing one term
+  does not require changing the other. Require the same edit under the same policy change.
+- An adapter running a shell command in validation mode and an entry point reporting the result
+  of a launch validator are independent unless both marked expressions implement the same check.
+  Trace the actual decision at each site, not the common downstream purpose.
+Routine scaffolding and ordinary library calls are independent
 unless the marked expressions independently encode a shared project rule. If any member of a
 cluster fails this standard, do not report same for the entire pair. For divergent, name the evidence
 that both sites promise the same result for the same operation, and trace an input where they break
