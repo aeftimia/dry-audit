@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from dry_audit.semantic import candidates, review
+from dry_audit.semantic import candidates, review, review_batches
 
 
 def test_statement_retrieval_groups_equivalent_copies_and_includes_module_scope():
@@ -26,6 +26,13 @@ def test_invalid_verdict_is_an_error(rows):
         review([[[], []]], command)
 
 
+def test_preflight_rejects_oversized_inputs_and_excess_pairs():
+    with pytest.raises(ValueError, match='byte'):
+        review_batches([['x'*50000]], 1)
+    with pytest.raises(ValueError, match='limit'):
+        review_batches([[1], [2]], 1)
+
+
 def test_judge_reads_cluster_evidence_and_returns_reviewable_proposal():
     pairs = candidates({'a.py': 'x = digest(data)', 'b.py': 'y = file_digest(data)'}, 'a.py', 1, 1)
     judge = """import json, sys
@@ -33,3 +40,49 @@ p = json.load(sys.stdin)
 assert p['pairs'][0]['clusters'][0][0]['code']
 print(json.dumps([dict(id=0, verdict='uncertain', reason='Need the digest definitions.')]))"""
     assert review(pairs, [sys.executable, '-c', judge])[0]['clusters'] == pairs[0]
+
+
+def test_exact_cluster_alone_returns_the_focus_site_and_all_other_copies_once():
+    source = {'a.py': 'x = digest(data)', 'b.py': 'x = digest(data)\nx = digest(data)'}
+    pairs = candidates(source, 'b.py', 2, 1)
+    assert len(pairs) == 1
+    assert [[(u['path'], u['line']) for u in group] for group in pairs[0]] == [
+        [('b.py', 2)], [('a.py', 1), ('b.py', 1)]]
+
+
+@pytest.mark.parametrize('statement, call', [
+    ('from .functions import select as choose', 'choose'),
+    ('import pkg.functions as helpers', 'helpers.select'),
+])
+def test_callee_evidence_follows_import_at_each_site(statement, call):
+    source = {
+        'src/pkg/functions.py': 'def select(data):\n    return data',
+        'src/other/functions.py': 'def select(data):\n    return data',
+        'src/pkg/probe.py': f'{statement}\nrows = {call}(data)',
+        'unrelated.py': f'def shadow({call.split(".")[0]}):\n    rows = {call}(data)',
+    }
+    pair, = candidates(source, 'src/pkg/probe.py', 2, 1)
+    imported, shadowed = pair
+    assert [d['path'] for d in imported[0]['callees']] == ['src/pkg/functions.py']
+    assert shadowed[0]['callees'] == []
+
+
+def test_shadowed_module_import_is_not_an_argument_implementation():
+    source = {
+        'helper.py': 'def choose(data):\n    return data',
+        'a.py': 'from helper import choose\nresult = choose(data)\ndef run(choose):\n    result = choose(data)',
+    }
+    pair, = candidates(source, 'a.py', 4, 1)
+    assert pair[0][0]['callees'] == []
+    assert pair[1][0]['callees'][0]['path'] == 'helper.py'
+
+
+def test_replay_evidence_includes_selection_definition_and_launcher_contract():
+    sources = {'probe.py': 'from tasks import choose\nitems = choose(tasks, limit)',
+               'trainer.py': 'items = balanced(tasks, limit)',
+               'tasks.py': 'def choose(tasks, limit):\n    return tasks[:limit]',
+               'run.sh': '# Replay the training evaluation\npython probe.py'}
+    pairs = candidates(sources, 'probe.py', 2, 3)
+    rows = [u for pair in pairs for group in pair for u in group if u['path'] == 'probe.py']
+    assert rows and all('return tasks[:limit]' in u['callees'][0]['source'] for u in rows)
+    assert rows[0]['launchers'][0]['header'][0] == '# Replay the training evaluation'

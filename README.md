@@ -28,7 +28,8 @@ calls, source execution, network requests, or source changes occur during an aud
 it groups identical assignment and return expressions, ranks neighboring groups by shared
 identifier and literal terms weighted by rarity, and prints the pairs as JSON. Use
 `--line` to narrow a replay to one statement. The report includes each member's file,
-line, enclosing scope and adjacent source. The optional judge receives only the retrieved
+line, enclosing scope and adjacent source, with bounded excerpts from resolvable local
+callees and headers of shell launchers referencing the focus script. The optional judge receives the retrieved
 evidence and proposes same-policy or divergent-policy matches, with a reason.
 
 ```bash
@@ -39,7 +40,10 @@ dry-audit-semantic --root . --staged --focus entrypoints/probe.py --openai-model
 
 Install the `openai` extra for the built-in judge. An alternative judge command
 can follow `--judge`; it reads one JSON request on stdin and writes a JSON array
-of verdicts. Invalid or missing verdicts fail the run. The command is advisory.
+of verdicts. Model mode checks the total pair count and per-batch input size before
+dispatch. Use `--max-pairs` to set the total. Invalid or missing verdicts fail the run.
+Run `DRY_AUDIT_LIVE_MODEL=MODEL pytest tests/test_semantic_live.py` to test the
+configured OpenAI connection and its verdicts on invented code. The command is advisory.
 It rebuilds its local index per invocation, covers selected forms of Python statements,
 and has no guarantee that related computations rank within the chosen neighbor count.
 Review source before transmitting candidates to an external judge.

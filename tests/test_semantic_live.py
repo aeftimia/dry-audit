@@ -1,0 +1,21 @@
+"""Set DRY_AUDIT_LIVE_MODEL to exercise the optional OpenAI judge on invented examples."""
+import os
+
+import pytest
+
+from dry_audit.semantic import review
+
+
+@pytest.mark.skipif('DRY_AUDIT_LIVE_MODEL' not in os.environ, reason='explicit live judge test')
+def test_live_same_divergent_and_independent_policies():
+    cases = [
+        ('Convert integer dollar amounts to cents.', 'cents = dollars * 100', 'amount_cents = 100 * dollars', 'same'),
+        ('Enforce the same eligibility rule for adult admission.', 'allowed = age >= 18', 'allowed = age > 18',
+         'divergent'),
+        ('Independent settings for a calendar and an event queue.', 'queue_limit = 12', 'months_in_year = 12',
+         'independent'),
+    ]
+    pairs = [[[dict(path=f'example_{i}.py', line=1, scope='example', purpose=purpose, code=code)]
+              for i, code in enumerate((a, b))] for purpose, a, b, _ in cases]
+    rows = review(pairs, model=os.environ['DRY_AUDIT_LIVE_MODEL'])
+    assert [r['verdict'] for r in sorted(rows, key=lambda r: r['id'])] == [c[3] for c in cases]

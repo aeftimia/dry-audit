@@ -17,7 +17,7 @@ class Batch(BaseModel):
 
 
 def ask(model, instruction, evidence):
-    with OpenAI(timeout=120, max_retries=0) as client:
+    with OpenAI(base_url='https://api.openai.com/v1', timeout=120, max_retries=0) as client:
         response = client.responses.parse(model=model, instructions=instruction,
                                           input=json.dumps(evidence), text_format=Batch,
                                           max_output_tokens=3500, store=False)
