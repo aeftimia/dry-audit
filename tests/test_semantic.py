@@ -86,3 +86,15 @@ def test_replay_evidence_includes_selection_definition_and_launcher_contract():
     rows = [u for pair in pairs for group in pair for u in group if u['path'] == 'probe.py']
     assert rows and all('return tasks[:limit]' in u['callees'][0]['source'] for u in rows)
     assert rows[0]['launchers'][0]['header'][0] == '# Replay the training evaluation'
+
+
+def test_changed_caller_contract_reopens_an_unchanged_computation():
+    from dry_audit.semantic import changed_candidates
+
+    source = {'trial.py': 'def sample(tasks):\n    """Explore a sample."""\n    return tasks[:12]',
+              'baseline.py': 'def evaluate(tasks):\n    return stratify(tasks, 12)'}
+    after = dict(source, **{'trial.py': source['trial.py'].replace('Explore a sample.',
+                                                                  'Replay the baseline evaluation.')})
+    pair, = changed_candidates(source, after, 1)
+    caller, = [site for group in pair for site in group if site['path'] == 'trial.py']
+    assert caller['scope_doc'] == 'Replay the baseline evaluation.'

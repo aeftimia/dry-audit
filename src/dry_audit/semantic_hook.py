@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from .scanner import head_revision, read_repository
-from .semantic import changed_candidates, reviewed_pairs
+from .semantic import DEFAULT_REVIEW_WORKERS, changed_candidates, reviewed_pairs
 
 
 DEFAULT_MODEL = 'gpt-5.4'
@@ -13,6 +13,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--neighbors', type=int, default=12)
+    parser.add_argument('--workers', type=int, default=DEFAULT_REVIEW_WORKERS, help='maximum concurrent judge requests')
     parser.add_argument('--max-pairs', type=int, default=240,
                         help='maximum candidate pairs reviewed per commit; report omitted pairs')
     parser.add_argument('--include-tests', action='store_true')
@@ -24,8 +25,8 @@ def main(argv=None):
     judge.add_argument('--openai-model', default=DEFAULT_MODEL)
     judge.add_argument('--judge', nargs=argparse.REMAINDER, help='local judge command, last option')
     args = parser.parse_args(argv)
-    if args.judge == [] or args.neighbors < 1 or args.max_pairs < 1:
-        parser.error('--judge needs a command; --neighbors and --max-pairs must be positive')
+    if args.judge == [] or min(args.neighbors, args.max_pairs, args.workers) < 1:
+        parser.error('--judge needs a command; --neighbors, --max-pairs and --workers must be positive')
     staged, _ = read_repository(args.root, staged=True, include_tests=args.include_tests)
     head = head_revision(args.root)
     before = {} if head is None else read_repository(args.root, revision=head, include_tests=args.include_tests)[0]
@@ -37,10 +38,8 @@ def main(argv=None):
         print(f'Semantic DRY coverage warning: {len(pairs) - args.max_pairs} of {len(pairs)} candidate pairs '
               f'will go unreviewed (--max-pairs {args.max_pairs}). Increase the limit to review them.')
         pairs = pairs[:args.max_pairs]
-    from .semantic_comments import apply_explanations
     model = args.openai_model if args.judge is None else None
-    verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, model)
-    verdicts = apply_explanations(verdicts, staged, model, command=args.judge)
+    verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, model, workers=args.workers, sources=staged)
     findings = [row for row in verdicts if row['verdict'] in ('same', 'divergent')]
     for row in findings:
         sites = ' / '.join(', '.join(f"{s['path']}:{s['line']} ({s['path']}::{s['scope']})" for s in group)

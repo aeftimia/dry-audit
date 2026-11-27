@@ -1,8 +1,9 @@
 """Retrieve related Python computations and review cluster pairs with a model."""
 import argparse
 import ast
-from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter, defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 import json
 import math
 from importlib.util import resolve_name
@@ -14,6 +15,7 @@ from .scanner import read_repository
 
 
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+DEFAULT_REVIEW_WORKERS = 8
 
 
 def bound_names(node):
@@ -68,16 +70,17 @@ def module_bindings(tree, path):
 
 def computations(path, source, tree, bindings):
     purpose = ast.get_docstring(tree)
-    scopes = {tree: ('<module>', bindings)}
+    scopes = {tree: ('<module>', bindings, None)}
     lines = source.splitlines()
     for node in ast.walk(tree):
-        scope, visible = scopes[node]
+        scope, visible, contract = scopes[node]
         if isinstance(node, SCOPES):
             scope = '<lambda>' if isinstance(node, ast.Lambda) else node.name
+            contract = None if isinstance(node, ast.Lambda) else ast.get_docstring(node)
             shadowed = {name for child in ast.iter_child_nodes(node) for name in bound_names(child)}
             visible = {name: target for name, target in visible.items() if name not in shadowed}
         for child in ast.iter_child_nodes(node):
-            scopes[child] = scope, visible
+            scopes[child] = scope, visible, contract
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Return)) and isinstance(
                 node.value, (ast.Call, ast.BinOp, ast.Compare, ast.ListComp, ast.DictComp, ast.Subscript)):
             # A lambda/comprehension inside this statement can also shadow a module binding.
@@ -94,6 +97,7 @@ def computations(path, source, tree, bindings):
                     targets.add('.'.join((visible[func.id], *reversed(attrs))))
             yield dict(path=path, line=node.lineno, end_line=node.end_lineno, scope=scope, code=ast.unparse(node), targets=targets,
                        purpose=purpose[:500] if purpose is not None else None,
+                       scope_doc=contract[:500] if contract is not None else None,
                        context='\n'.join(lines[max(0, node.lineno-4):node.end_lineno+1]))
 
 
@@ -183,7 +187,7 @@ def computation_key(unit, comments):
     """Stable under line shifts; count copies separately and recheck a changed resolved callee."""
     attached = tuple(comments[unit['path']][line] for line in range(unit['line'] - 1, unit['end_line'] + 1)
                      if line in comments[unit['path']])
-    return (unit['path'], unit['scope'], unit['code'], unit['purpose'], attached,
+    return (unit['path'], unit['scope'], unit['code'], unit['purpose'], unit['scope_doc'], attached,
             tuple((d['path'], d['source']) for d in unit['callees']),
             tuple((s['path'], tuple(s['header'])) for s in unit['launchers']))
 
@@ -223,6 +227,18 @@ divergence: first identify evidence that the two sites must agree. Training and 
 deliberately select different populations. Trace both computations on the same admissible input
 before judging: compare their returned values including order and membership, side effects, and
 failure behavior. Shared inputs or a common purpose alone cannot establish equivalent results.
+Judge the decisions implemented by the two marked statements. Callees, docstrings and nearby
+statements explain those decisions; they are not extra sites. Identify what each site owns.
+Calling a shared helper, reading its result, or using a shared constant is reuse. If one edit to
+the shared definition already fixes both sites, that fact alone merits neither same nor divergent.
+Check whether the callers independently choose policy-bearing arguments, defaults, filters or
+transformations outside that definition. A replay can use the same helper on the wrong population.
+For same, name the independently implemented rule at each site. For divergent, name the evidence
+that both sites promise the same result for the same operation, and trace an input where they break
+that promise. Calling a constructor, parser, CLI builder or HTTP client from unrelated operations
+is ordinary reuse. Reading current state and requesting a state change have different contracts.
+Use independent when the contracts differ; never infer a contract solely from a matching name,
+library primitive, constant value, exception type, or hypothetical change either caller could make.
 Use uncertain for insufficient evidence.
 Return exactly one object per pair with integer id, verdict (same, divergent,
 independent, uncertain), and a nonempty reason. For divergence give a condition exposing it.
@@ -234,11 +250,11 @@ def request_payload(pairs):
     return dict(instruction=INSTRUCTION + ' Output only a JSON array.', pairs=evidence)
 
 
-def review(pairs, command=None, *, model=None):
+def review(pairs, command=None, *, model=None, session=None):
     payload = request_payload(pairs)
     if model is not None:
         from .openai_review import ask
-        rows = ask(model, INSTRUCTION, payload['pairs'])
+        rows = ask(model, INSTRUCTION, payload['pairs'], session=session)
     else:
         result = subprocess.run(command, input=json.dumps(payload), capture_output=True, text=True,
                                 check=True, timeout=180)
@@ -254,7 +270,7 @@ def review(pairs, command=None, *, model=None):
             raise ValueError('invalid or duplicate judge verdict')
         seen.add(i)
         row['clusters'] = pairs[i]
-    return rows
+    return sorted(rows, key=lambda row: row['id'])
 
 
 def review_batches(pairs, max_pairs, batch_bytes=48000):
@@ -282,11 +298,50 @@ def request_bytes(pairs):
     return len(json.dumps(request_payload(pairs)).encode())
 
 
-def reviewed_pairs(pairs, max_pairs, command, model):
+def reviewed_pairs(pairs, max_pairs, command, model, *, workers=DEFAULT_REVIEW_WORKERS, sources=None):
+    """Give ready explanations and primary batches the same concurrency and rate budget."""
     batches = review_batches(pairs, max_pairs)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = pool.map(lambda batch: review(batch, command, model=model), batches)
-        return [row for rows in results for row in rows]
+    results = [[] for _ in batches]
+    ready = deque((i, False, batch) for i, batch in enumerate(batches))
+    return run_review_jobs(ready, results, command, model, workers, sources)
+
+
+def run_review_jobs(ready, results, command, model, workers, sources):
+    from .semantic_comments import attach_decisions, explanation_batches, judge_explanations
+
+    if workers < 1:
+        raise ValueError('workers must be positive')
+    if not ready:
+        return [row for batch in results for row in batch]
+    pending = {}
+    with ExitStack() as stack:
+        session = None
+        if model is not None:
+            from .openai_review import ReviewSession
+            session = stack.enter_context(ReviewSession(model))
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=workers))
+        while ready or pending:
+            while ready and len(pending) < workers:
+                i, is_explanation, batch = ready.popleft()
+                if is_explanation:
+                    future = pool.submit(judge_explanations, batch, command, model, session=session)
+                else:
+                    future = pool.submit(review, batch, command, model=model, session=session)
+                pending[future] = (i, is_explanation)
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                i, is_explanation = pending.pop(future)
+                rows = future.result()
+                if is_explanation:
+                    attach_decisions(results[i], rows)
+                    continue
+                results[i] = rows
+                if sources is not None:
+                    for row in rows:
+                        row['explanation_accepted'] = False
+                    for followup in explanation_batches(rows, sources):
+                        ready.appendleft((i, True, followup))
+    return [row for batch in results for row in batch]
 
 
 def main():
@@ -298,20 +353,21 @@ def main():
     parser.add_argument('--focus', required=True, help='repository-relative Python path')
     parser.add_argument('--line', type=int, help='select a single statement by its starting line')
     parser.add_argument('--neighbors', type=int, default=12)
+    parser.add_argument('--workers', type=int, default=DEFAULT_REVIEW_WORKERS, help='maximum concurrent judge requests')
     parser.add_argument('--max-pairs', type=int, default=60, help='maximum pairs submitted per invocation')
     parser.add_argument('--include-tests', action='store_true')
     judge = parser.add_mutually_exclusive_group()
     judge.add_argument('--judge', nargs=argparse.REMAINDER, help='command reading JSON on stdin and writing JSON verdicts')
     judge.add_argument('--openai-model', help='send candidate evidence to the named OpenAI model')
     args = parser.parse_args()
-    if args.judge == []:
-        parser.error('--judge requires a command')
+    if args.judge == [] or args.workers < 1:
+        parser.error('--judge requires a command and --workers must be positive')
     sources, _ = read_repository(args.root, revision=args.revision, staged=args.staged, include_tests=args.include_tests)
     pairs = candidates(sources, args.focus, args.line, args.neighbors)
     if args.judge is None and args.openai_model is None:
         print(json.dumps(dict(pairs=pairs), indent=2))
     else:
-        verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, args.openai_model)
+        verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, args.openai_model, workers=args.workers)
         print(json.dumps(dict(verdicts=verdicts), indent=2))
 
 

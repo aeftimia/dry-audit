@@ -1,11 +1,13 @@
 """Pair-specific explanations for staged semantic findings."""
-from collections import defaultdict
+from collections import defaultdict, deque
 import io
 from itertools import product
 import json
 import re
 import subprocess
 import tokenize
+
+from .semantic import DEFAULT_REVIEW_WORKERS, review_batches, run_review_jobs
 
 
 MARKER = re.compile(r'^#\s*dry-ok\s*:')
@@ -72,31 +74,42 @@ def _requests(verdicts, sources):
                             rationales=reasons)
 
 
-def apply_explanations(verdicts, sources, model=None, *, command=None):
-    """Retain the primary verdict and attach a separately validated decision."""
-    from .semantic import review_batches
-    result = [dict(row, explanation_accepted=False) for row in verdicts]
+def explanation_batches(verdicts, sources):
     requests = [dict(id=i, **request) for i, request in _requests(verdicts, sources)]
-    for batch in review_batches(requests, max(1, len(requests))):
-        if command is not None:
-            payload = dict(instruction=INSTRUCTION + ' Output only a JSON array.', pairs=batch)
-            response = subprocess.run(command, input=json.dumps(payload), capture_output=True, text=True,
-                                      check=True, timeout=180)
-            decisions = json.loads(response.stdout)
-        else:
-            from .openai_review import ask_explanations
-            decisions = ask_explanations(model, INSTRUCTION, batch)
-        expected = {r['id'] for r in batch}
-        seen = set()
-        if not isinstance(decisions, list):
-            raise ValueError('expected a list of explanation decisions')
-        for decision in decisions:
-            i = decision['id']
-            if (type(i) is not int or i not in expected or i in seen or type(decision['accepted']) is not bool
-                    or not isinstance(decision['reason'], str) or not decision['reason'].strip()):
-                raise ValueError('invalid semantic explanation decision')
-            seen.add(i)
-            result[i].update(explanation_accepted=decision['accepted'], explanation_review=decision['reason'])
-        if expected != seen:
-            raise ValueError('missing semantic explanation decisions')
-    return result
+    return review_batches(requests, max(1, len(requests)))
+
+
+def judge_explanations(batch, command, model, session=None):
+    if command is not None:
+        payload = dict(instruction=INSTRUCTION + ' Output only a JSON array.', pairs=batch)
+        response = subprocess.run(command, input=json.dumps(payload), capture_output=True, text=True,
+                                  check=True, timeout=180)
+        decisions = json.loads(response.stdout)
+    else:
+        from .openai_review import ask_explanations
+        decisions = ask_explanations(model, INSTRUCTION, batch, session=session)
+    expected = {r['id'] for r in batch}
+    seen = set()
+    if not isinstance(decisions, list):
+        raise ValueError('expected a list of explanation decisions')
+    for decision in decisions:
+        i = decision['id']
+        if (type(i) is not int or i not in expected or i in seen or type(decision['accepted']) is not bool
+                or not isinstance(decision['reason'], str) or not decision['reason'].strip()):
+            raise ValueError('invalid semantic explanation decision')
+        seen.add(i)
+    if expected != seen:
+        raise ValueError('missing semantic explanation decisions')
+    return decisions
+
+
+def attach_decisions(rows, decisions):
+    for decision in decisions:
+        rows[decision['id']].update(explanation_accepted=decision['accepted'], explanation_review=decision['reason'])
+
+
+def apply_explanations(verdicts, sources, model=None, *, command=None, workers=DEFAULT_REVIEW_WORKERS):
+    """Review an already collected set of verdicts."""
+    result = [dict(row, explanation_accepted=False) for row in verdicts]
+    ready = deque((0, True, batch) for batch in explanation_batches(verdicts, sources))
+    return run_review_jobs(ready, [result], command, model, workers, sources)

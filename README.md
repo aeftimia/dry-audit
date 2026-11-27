@@ -70,8 +70,17 @@ to stop equivalent computations as well. Missing credentials, malformed
 verdicts, and a single pair exceeding the byte limit fail both policies.
 The default reviews up to 240 pairs per commit, prioritizing exact copies and
 then closest neighbors, and prints the omitted count if more qualify. The hook
-groups up to five pairs per 48,000-byte request with two concurrent detection
-workers. Each reviewed pair can also receive one explanation decision.
+groups up to five pairs per 48,000-byte request. Detection and explanation
+requests share a worker pool and an OpenAI client for the run. Each batch's
+explanations can start as soon as its primary verdicts arrive. Output remains in
+candidate order. Use `--workers` to set the concurrency ceiling for both passes
+combined. API rate limits can reduce the effective concurrency below that ceiling.
+The official OpenAI Python SDK reuses one connection pool. The first request
+discovers available capacity. Subsequent requests reserve request and token
+budget using the returned headers; absent usable limits, the client sends one
+request at a time. Temporary throttling pauses the whole session. The judge
+honors `Retry-After`, bounds its retries, and propagates authentication and
+billing errors. Other processes using the same project can still consume quota.
 Set `--neighbors` and `--max-pairs` to tune coverage and call volume.
 
 ### Explanations for semantic findings

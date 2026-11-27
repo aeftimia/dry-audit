@@ -1,0 +1,98 @@
+from contextlib import contextmanager
+from threading import Event, Lock
+
+import pytest
+
+from dry_audit import semantic, semantic_comments
+
+
+def examples(count):
+    sources = {'peer.py': 'def training(data):\n    return train(data)\n'}
+    peer = dict(path='peer.py', line=2, scope='training', code='return train(data)')
+    pairs = []
+    for index in range(count):
+        path = f'replay_{index}.py'
+        sources[path] = '# dry-ok: peer.py::training | These draws come from the holdout.\nrows = heldout(data)\n'
+        site = dict(path=path, line=2, scope='<module>', code='rows = heldout(data)')
+        pairs.append([[site], [peer]])
+    return pairs, sources
+
+
+def findings(batch):
+    return [dict(id=i, clusters=pair, verdict='divergent', reason=pair[0][0]['path'])
+            for i, pair in enumerate(batch)]
+
+
+def decisions(batch):
+    # A judge may return decisions in any order. Attach each finding to its own sites.
+    return [dict(id=request['id'], accepted=True, reason=request['finding']) for request in reversed(batch)]
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_pipeline_shares_worker_slots_and_keeps_pair_order(monkeypatch, workers):
+    pairs, sources = examples(15)
+    slow_started, later_explained = Event(), Event()
+    lock = Lock()
+    active = peak = 0
+
+    @contextmanager
+    def model_call():
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            yield
+        finally:
+            with lock:
+                active -= 1
+
+    def review(batch, command=None, *, model=None, session=None):
+        with model_call():
+            if workers == 2:
+                if batch[0] == pairs[0]:
+                    slow_started.set()
+                    assert later_explained.wait(5), 'a slow primary blocked completed batches from being explained'
+                else:
+                    assert slow_started.wait(5), 'the primary reviews did not overlap'
+            return findings(batch)
+
+    def explain(batch, command, model, session=None):
+        with model_call():
+            if all(request['clusters'] != pairs[0] for request in batch):
+                later_explained.set()
+            return decisions(batch)
+
+    monkeypatch.setattr(semantic, 'review', review)
+    monkeypatch.setattr(semantic_comments, 'judge_explanations', explain)
+    rows = semantic.reviewed_pairs(pairs, len(pairs), ['mock'], None, workers=workers, sources=sources)
+    assert peak == workers
+    assert [row['clusters'] for row in rows] == pairs
+    assert all(row['explanation_accepted'] for row in rows)
+    assert [row['explanation_review'] for row in rows] == [pair[0][0]['path'] for pair in pairs]
+
+
+@pytest.mark.parametrize('failure_stage', ['primary', 'explanation'])
+def test_worker_failure_stops_further_model_calls(monkeypatch, failure_stage):
+    pairs, sources = examples(15)
+    calls = []
+
+    def enter(stage):
+        calls.append(stage)
+        if stage == failure_stage:
+            raise RuntimeError(f'{stage} judge failed')
+
+    def review(batch, command=None, *, model=None, session=None):
+        enter('primary')
+        return findings(batch)
+
+    def explain(batch, command, model, session=None):
+        enter('explanation')
+        return decisions(batch)
+
+    monkeypatch.setattr(semantic, 'review', review)
+    monkeypatch.setattr(semantic_comments, 'judge_explanations', explain)
+    with pytest.raises(RuntimeError, match=f'{failure_stage} judge failed'):
+        semantic.reviewed_pairs(pairs, len(pairs), ['mock'], None, workers=1, sources=sources)
+    assert calls[-1] == failure_stage
+    assert calls.count(failure_stage) == 1

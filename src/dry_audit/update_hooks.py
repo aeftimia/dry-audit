@@ -9,8 +9,7 @@ import sys
 
 UPDATE_TIMEOUT = 30
 RUN_TIMEOUT = 180
-# 240 pairs may each need a separate 180-second custom judge call: two workers
-# for detection and one for explanations. Allow 18 hours plus one hour of overhead.
+# Absolute wall-clock limit for a staged audit, including temporary API throttling.
 SEMANTIC_RUN_TIMEOUT = 19 * 60 * 60
 # module, development checkout, module source, source runner
 SOURCES = {
