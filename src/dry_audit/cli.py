@@ -21,12 +21,15 @@ def main():
     parser.add_argument('--json', action='store_true', help='emit findings and coverage as JSON')
     parser.add_argument('--check', action='store_true', help='exit 1 when candidates exist (default: report only)')
     parser.add_argument('--run-hook', metavar='NAME', help='run an installed hook through the opt-in source updater')
+    parser.add_argument('--hook-args', nargs=argparse.REMAINDER, default=[], help='arguments forwarded to --run-hook')
     args = parser.parse_args()
     if args.run_hook is not None:
         from .update_hooks import SOURCES, run_hook
         if args.run_hook not in SOURCES:
             parser.error(f'unknown hook {args.run_hook!r}; choose from {list(SOURCES)}')
-        return run_hook(args.run_hook, [])
+        return run_hook(args.run_hook, args.hook_args)
+    if args.hook_args:
+        parser.error('--hook-args requires --run-hook')
     if args.revision is not None and (args.staged or args.new_only):
         parser.error('--revision cannot be combined with --staged or --new-only')
     sources, excluded = read_repository(args.root, revision=args.revision, staged=args.staged,

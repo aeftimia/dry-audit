@@ -1,0 +1,11 @@
+repos:
+  - repo: local
+    hooks:
+      - id: no-silent-failures
+        name: Silent-failure audit of DRY source
+        entry: env NO_SILENT_FALLBACKS_JUDGE=openai dry-audit --run-hook no-silent-fallbacks --hook-args scan --judge .
+        language: system
+        pass_filenames: false
+        always_run: true
+        require_serial: true
+        stages: [pre-commit]
