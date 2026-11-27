@@ -120,6 +120,20 @@ def terms(code):
             if len(word) > 2 and word not in {'self', 'args', 'return', 'none', 'true', 'false'}}
 
 
+def launcher_contract(script, path):
+    """Collect the introductory contract and direct invocations of a Python path."""
+    header = []
+    for line in script.splitlines():
+        line = line.strip()
+        if line and not line.startswith('#'):
+            break
+        if line.startswith('#') and not line.startswith(('#!', '# deadline:', '# cap:')):
+            header.append(line)
+    invocations = [line.strip() for line in re.sub(r'\\\n[ \t]*', ' ', script).splitlines()
+                   if path in line and not line.lstrip().startswith('#')]
+    return dict(header=header, invocations=invocations)
+
+
 def index_computations(sources):
     """Index every eligible Python computation once per Git snapshot."""
     groups = defaultdict(list)
@@ -135,7 +149,7 @@ def index_computations(sources):
                         source='\n'.join(source.splitlines()[node.lineno-1:min(node.end_lineno, node.lineno+23)])))
             for unit in computations(path, source, tree, bindings):
                 groups[unit['code']].append(unit)
-    callers = {path: [dict(path=name, header=script.splitlines()[:4]) for name, script in scripts.items()
+    callers = {path: [dict(path=name, **launcher_contract(script, path)) for name, script in scripts.items()
                       if path in script] for path in sources if path.endswith('.py')}
     for members in groups.values():
         for unit in members:
@@ -211,7 +225,7 @@ def computation_key(unit, comments):
                      if line in comments[unit['path']])
     return (unit['path'], unit['scope'], unit['code'], unit['purpose'], unit['scope_doc'], attached,
             tuple((d['path'], d['source']) for d in unit['callees']),
-            tuple((s['path'], tuple(s['header'])) for s in unit['launchers']))
+            tuple((s['path'], tuple(s['header']), tuple(s['invocations'])) for s in unit['launchers']))
 
 
 def changed_candidates(before, after, neighbors):

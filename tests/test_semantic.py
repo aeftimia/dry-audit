@@ -90,6 +90,20 @@ def test_shadowed_module_import_is_not_an_argument_implementation():
     assert pair[1][0]['callees'][0]['path'] == 'helper.py'
 
 
+def test_launcher_changes_reopen_only_the_experiment_contract():
+    from dry_audit.semantic import changed_candidates
+
+    original = {'probe.py': 'tasks = select(rows, limit=12)',
+                'train.py': 'tasks = select(rows, limit=24)',
+                'run.sh': '#!/bin/bash\n# deadline: 10\n# Replay held-out draws.\n'
+                          'log bootstrap\npython probe.py \\\n    --limit 12\n'}
+    script = original['run.sh']
+    logging = original | {'run.sh': script.replace('deadline: 10', 'deadline: 20').replace('log bootstrap', 'log install')}
+    assert not changed_candidates(original, logging, 2)
+    assert changed_candidates(original, original | {'run.sh': script.replace('--limit 12', '--limit 24')}, 2)
+    assert changed_candidates(original, original | {'run.sh': script.replace('held-out draws', 'training draws')}, 2)
+
+
 def test_replay_evidence_includes_selection_definition_and_launcher_contract():
     sources = {'probe.py': 'from tasks import choose\nitems = choose(tasks, limit)',
                'trainer.py': 'items = balanced(tasks, limit)',
