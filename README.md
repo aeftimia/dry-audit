@@ -10,7 +10,7 @@ substitutions. It does not rewrite code or claim behavioral equivalence.
 Requires Python 3.12 or newer. Install from a reviewed release tag or commit:
 
 ```bash
-python -m pip install 'git+https://github.com/aeftimia/dry-audit@v0.2.0'
+python -m pip install 'git+https://github.com/aeftimia/dry-audit@v0.3.0'
 dry-audit --root /path/to/repository
 dry-audit --root /path/to/repository --json
 dry-audit --root /path/to/repository --revision HEAD~1 --json
@@ -25,7 +25,7 @@ calls, source execution, network requests, or source changes occur during an aud
 ```yaml
 repos:
   - repo: https://github.com/aeftimia/dry-audit
-    rev: v0.2.0  # Prefer the release's commit SHA in a consuming project.
+    rev: v0.3.0  # Prefer the release's commit SHA in a consuming project.
     hooks:
       - id: dry-audit
 ```
@@ -130,43 +130,43 @@ automatically justify that copy. Different calls to the same API can also have
 independent policies. These are review limits, not semantic proof obligations this
 version can discharge. A report with no findings is not proof of DRYness.
 
-## Opt-in automatic updates for the owner's hooks
+## Opt-in automatic updates with uv
 
-The package also provides `dry_audit.update_hooks`, a shared checkout updater for
-`aeftimia/dry-audit` and `aeftimia/no-silent-fallbacks`. Its source registry names
-their HTTPS origins and installations under `~/.claude/hooks/`. Install the checkouts
-there before enabling an updating launcher. The standard remote pre-commit example
-above remains pinned; consumers wanting automatic updates use a local launcher
-that calls `ensure_source` before loading either scanner. `run_hook(name, arguments)`
-supplies the subprocess runner. This repository's consumer integration uses that mode.
-For an existing global silent-checker command, replace just its Python script and
-arguments with `~/.claude/hooks/dry-audit/run.py --run-hook no-silent-fallbacks`,
-preserving its interpreter, environment setup and stdin. This also refreshes the
-shared launcher on silent-checker invocations.
-
-Updates happen on the next hook invocation after a push to upstream `main`, subject
-to the bounded polling interval in `update_hooks.py`. There is no background service
-or Git post-push hook. The updater verifies the configured origin, uses a process
-lock and bounded Git commands, fetches `main`, and only fast-forwards a clean local
-`main`. It does not reset, stash, switch branches or discard local commits. Dirty,
-detached, feature-branch, ahead and diverged checkouts are preserved with a visible
-message. Successful changes report the old and new commit IDs.
-
-If fetching is unavailable, a visible warning names the installed revision and
-the normal audit still runs; its exit status is never replaced by success. Missing
-installations, wrong origins, corrupt state and failed merges stop the launcher.
-The checkout runner currently requires only Python because runtime dependencies
-are empty; a future missing dependency will fail visibly rather than skip the audit.
-
-To check both checkouts immediately, bypassing only the polling interval:
+For the owner's invocation-triggered setup, install both tools from their main
+branches using uv's isolated tool environments:
 
 ```bash
-PYTHONPATH="$HOME/.claude/hooks/dry-audit/src" python -m dry_audit.update_hooks --force
+uv tool install --from git+https://github.com/aeftimia/dry-audit.git@main dry-audit
+uv tool install --from git+https://github.com/aeftimia/no-silent-fallbacks.git@main no-silent-fallbacks
 ```
 
-Automatic updates explicitly trust code pushed to these repositories' `main`
-branches. Use the pinned remote hook instead when reproducible tool versions are
-more important than picking up changes on the next invocation.
+`dry_audit.update_hooks` is a small trigger around **uv tool upgrade**, not a
+checkout updater. uv handles Git fetching, dependency resolution, building,
+environment locking and installation. Hook invocations check for upgrades, so a
+push is picked up on the next invocation when connectivity permits. There is no
+polling cache, background service, reset, stash or merge of a development checkout.
+
+A global silent-checker command can use `dry-audit --run-hook no-silent-fallbacks`,
+retaining its environment setup and stdin. That upgrades the shared trigger and
+the target scanner, then propagates the scanner's exit status. A project adapter
+can load the installed updater module and use `source_module(name)` for the
+silent-checker Python API, or `run_hook(name, arguments)` for a subprocess.
+
+Registered development checkouts under `~/.claude/hooks/` with uncommitted edits or
+commits ahead of their locally recorded `origin/main`
+remain usable through an explicit diagnostic; no upgrade rewrites them. Clean
+development checkouts are left alone, and the managed installation is used.
+This supports active hook development without overwriting another agent's work.
+
+An unavailable upgrade prints a warning and runs the already installed tool.
+A missing installation, missing uv, failed module lookup or failed scanner is an
+error, never a successful audit. Commands have finite timeouts. This opt-in mode
+trusts code pushed to the installed tools' recorded upstream branches.
+
+The normal remote pre-commit hook above remains pinned. For that mode, the standard
+updater is `pre-commit autoupdate --bleeding-edge --freeze`; it updates the consuming
+configuration's revision. Use it when explicit revision changes and reproducibility
+are preferable to invocation-time updates.
 
 ## Library and development
 
