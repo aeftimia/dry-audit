@@ -15,9 +15,9 @@ UPDATE_INTERVAL = 60
 RUN_TIMEOUT = 180
 MAIN_BRANCH = 'main'
 SOURCES = {
-    'dry-audit': ('https://github.com/aeftimia/dry-audit.git', '.claude/hooks/dry-audit'),
+    'dry-audit': ('https://github.com/aeftimia/dry-audit.git', '.claude/hooks/dry-audit', 'run.py'),
     # fallback-ok: This is the existing scanner's repository name and installation path, not an error-handling branch or substitute result.
-    'no-silent-fallbacks': ('https://github.com/aeftimia/no-silent-fallbacks.git', '.claude/hooks/no-silent-fallbacks'),
+    'no-silent-fallbacks': ('https://github.com/aeftimia/no-silent-fallbacks.git', '.claude/hooks/no-silent-fallbacks', 'no_silent_fallbacks.py'),
 }
 
 
@@ -37,7 +37,7 @@ Missing installations, wrong origins and corrupt state fail. An unavailable upda
 never skips the audit: callers still execute installed code and propagate its status.
 """
     home = Path.home() if home is None else Path(home)
-    expected_origin, relative = SOURCES[name]
+    expected_origin, relative, _ = SOURCES[name]
     checkout = home / relative
     if not checkout.is_dir():
         raise FileNotFoundError(f'install {expected_origin} at {checkout} before enabling this launcher')
@@ -102,10 +102,11 @@ never skips the audit: callers still execute installed code and propagate its st
     return checkout
 
 
-def run_dry_audit(arguments):
-    checkout = ensure_source('dry-audit')
-    # This package has no runtime dependencies; missing future imports fail visibly.
-    return subprocess.run([sys.executable, str(checkout / 'run.py'), *arguments], check=False,
+def run_hook(name, arguments):
+    ensure_source('dry-audit')  # Refresh the shared launcher too, including on a silent-checker invocation.
+    checkout = ensure_source(name)
+    # Missing dependencies or a scanner's failure remain nonzero subprocess exits.
+    return subprocess.run([sys.executable, str(checkout / SOURCES[name][2]), *arguments], check=False,
                           timeout=RUN_TIMEOUT).returncode
 
 

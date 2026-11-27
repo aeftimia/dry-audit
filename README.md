@@ -10,7 +10,7 @@ substitutions. It does not rewrite code or claim behavioral equivalence.
 Requires Python 3.12 or newer. Install from a reviewed release tag or commit:
 
 ```bash
-python -m pip install 'git+https://github.com/aeftimia/dry-audit@v0.1.0'
+python -m pip install 'git+https://github.com/aeftimia/dry-audit@v0.2.0'
 dry-audit --root /path/to/repository
 dry-audit --root /path/to/repository --json
 dry-audit --root /path/to/repository --revision HEAD~1 --json
@@ -25,7 +25,7 @@ calls, source execution, network requests, or source changes occur during an aud
 ```yaml
 repos:
   - repo: https://github.com/aeftimia/dry-audit
-    rev: v0.1.0  # Prefer the release's commit SHA in a consuming project.
+    rev: v0.2.0  # Prefer the release's commit SHA in a consuming project.
     hooks:
       - id: dry-audit
 ```
@@ -137,8 +137,12 @@ The package also provides `dry_audit.update_hooks`, a shared checkout updater fo
 their HTTPS origins and installations under `~/.claude/hooks/`. Install the checkouts
 there before enabling an updating launcher. The standard remote pre-commit example
 above remains pinned; consumers wanting automatic updates use a local launcher
-that calls `ensure_source` before loading either scanner. `run_dry_audit` supplies
-the source runner for DRY. This repository's consumer integration uses that mode.
+that calls `ensure_source` before loading either scanner. `run_hook(name, arguments)`
+supplies the subprocess runner. This repository's consumer integration uses that mode.
+For an existing global silent-checker command, replace just its Python script and
+arguments with `~/.claude/hooks/dry-audit/run.py --run-hook no-silent-fallbacks`,
+preserving its interpreter, environment setup and stdin. This also refreshes the
+shared launcher on silent-checker invocations.
 
 Updates happen on the next hook invocation after a push to upstream `main`, subject
 to the bounded polling interval in `update_hooks.py`. There is no background service

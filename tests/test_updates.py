@@ -98,7 +98,7 @@ def test_runner_propagates_scan_failure(monkeypatch):
         assert kwargs['timeout'] == updates.RUN_TIMEOUT
         return SimpleNamespace(returncode=1)
     monkeypatch.setattr(updates.subprocess, 'run', run)
-    assert updates.run_dry_audit(['--staged', '--check']) == 1
+    assert updates.run_hook('dry-audit', ['--staged', '--check']) == 1
 
 
 def test_merge_failure_stops_instead_of_running_possibly_partial_code(source):
@@ -128,7 +128,7 @@ def test_actual_push_is_picked_up_and_dirty_edits_survive(tmp_path, monkeypatch,
         command('-C', developer, 'push', 'origin', 'main')
     publish('one')
     command('clone', origin, installed)
-    monkeypatch.setitem(updates.SOURCES, name, (str(origin), relative))
+    monkeypatch.setitem(updates.SOURCES, name, (str(origin), relative, updates.SOURCES[name][2]))
     updates.ensure_source(name, home=home)
     publish('two')
     updates.ensure_source(name, home=home, force=True)
