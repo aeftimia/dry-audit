@@ -1,0 +1,8 @@
+- id: dry-audit
+  name: DRY audit of new staged duplication
+  entry: dry-audit --staged --new-only --check
+  language: python
+  pass_filenames: false
+  always_run: true
+  require_serial: true
+  stages: [pre-commit]
