@@ -50,7 +50,9 @@ class ReviewSession:
     def __init__(self, model):
         self.model = model
         self.admission = Admission()
-        self.client = OpenAI(base_url='https://api.openai.com/v1', timeout=120, max_retries=0)
+        # Gzip uses the standard-library decoder across supported SDK versions.
+        self.client = OpenAI(base_url='https://api.openai.com/v1', timeout=120, max_retries=0,
+                             default_headers={'Accept-Encoding': 'gzip'})
 
     def __enter__(self):
         return self
