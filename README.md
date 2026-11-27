@@ -22,6 +22,30 @@ calls, source execution, network requests, or source changes occur during an aud
 
 ## Pre-commit
 
+### Experimental semantic review
+
+`dry-audit-semantic` indexes the selected Git snapshot locally. For a focused Python file
+it groups identical assignment and return expressions, ranks neighboring groups by shared
+identifier and literal terms weighted by rarity, and prints the pairs as JSON. Use
+`--line` to narrow a replay to one statement. The report includes each member's file,
+line, enclosing scope and adjacent source. The optional judge receives only the retrieved
+evidence and proposes same-policy or divergent-policy matches, with a reason.
+
+```bash
+dry-audit-semantic --root . --staged --focus entrypoints/probe.py
+dry-audit-semantic --root . --revision HEAD~1 --focus entrypoints/probe.py --line 33
+dry-audit-semantic --root . --staged --focus entrypoints/probe.py --openai-model MODEL
+```
+
+Install the `openai` extra for the built-in judge. An alternative judge command
+can follow `--judge`; it reads one JSON request on stdin and writes a JSON array
+of verdicts. Invalid or missing verdicts fail the run. The command is advisory.
+It rebuilds its local index per invocation, covers selected forms of Python statements,
+and has no guarantee that related computations rank within the chosen neighbor count.
+Review source before transmitting candidates to an external judge.
+
+### Structural hook
+
 ```yaml
 repos:
   - repo: https://github.com/aeftimia/dry-audit
