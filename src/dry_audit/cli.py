@@ -3,12 +3,16 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
 from dry_audit.scanner import (MAX_PARAMETERS, MIN_CLONE_NODES, MIN_SHARED_FRACTION,
                                audit, finding_id, head_revision, read_repository)
 
 
 def main():
+    if sys.argv[1:2] == ['--semantic-hook']:
+        from .semantic_hook import main as semantic_hook
+        return semantic_hook(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--revision', help='audit a historical commit instead of the working tree')

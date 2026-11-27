@@ -92,7 +92,7 @@ def computations(path, source, tree, bindings):
                     func = func.value
                 if isinstance(func, ast.Name) and func.id in visible and func.id not in hidden:
                     targets.add('.'.join((visible[func.id], *reversed(attrs))))
-            yield dict(path=path, line=node.lineno, scope=scope, code=ast.unparse(node), targets=targets,
+            yield dict(path=path, line=node.lineno, end_line=node.end_lineno, scope=scope, code=ast.unparse(node), targets=targets,
                        purpose=purpose[:500] if purpose is not None else None,
                        context='\n'.join(lines[max(0, node.lineno-4):node.end_lineno+1]))
 
@@ -103,12 +103,11 @@ def terms(code):
             if len(word) > 2 and word not in {'self', 'args', 'return', 'none', 'true', 'false'}}
 
 
-def candidates(sources, focus, line, neighbors):
-    """Group identical statements, retrieve related clusters for each selected statement."""
-    if focus not in sources or not focus.endswith('.py') or neighbors < 1:
-        raise ValueError('a Python focus file in the snapshot and positive neighbor count are required')
+def index_computations(sources):
+    """Index every eligible Python computation once per Git snapshot."""
     groups = defaultdict(list)
     definitions = defaultdict(list)
+    scripts = {path: source for path, source in sources.items() if path.endswith('.sh')}
     for path, source in sorted(sources.items()):
         if path.endswith('.py'):
             tree = ast.parse(source, filename=path)
@@ -119,19 +118,30 @@ def candidates(sources, focus, line, neighbors):
                         source='\n'.join(source.splitlines()[node.lineno-1:min(node.end_lineno, node.lineno+23)])))
             for unit in computations(path, source, tree, bindings):
                 groups[unit['code']].append(unit)
+    callers = {path: [dict(path=name, header=script.splitlines()[:4]) for name, script in scripts.items()
+                      if path in script] for path in sources if path.endswith('.py')}
+    for members in groups.values():
+        for unit in members:
+            unit['callees'] = [definitions[name][0] for name in sorted(unit.pop('targets')) if len(definitions[name]) == 1]
+            unit['launchers'] = callers[unit['path']]
+    return groups
+
+
+def retrieve(groups, selected, neighbors):
+    """Find neighbors in the entire snapshot for selected code and its representative occurrence."""
+    if neighbors < 1:
+        raise ValueError('neighbor count must be positive')
     features = {code: terms(code) for code in groups}
     postings = defaultdict(set)
     for code, tokens in features.items():
         for token in tokens:
             postings[token].add(code)
-    selected = [code for code, members in groups.items() if any(
-        m['path'] == focus and (line is None or m['line'] == line) for m in members)]
-    if line is not None and not selected:
-        raise ValueError('no supported computation starts at the requested line')
-    pairs = set()
+    # Exact copies come first. Interleave changes by neighbor rank so that
+    # a capped review considers strong matches from different computations.
+    pairs = {}
     for code in selected:
         if len(groups[code]) > 1:
-            pairs.add((code, code))
+            pairs[(code, code)] = 0
         scores = Counter()
         for token in sorted(features[code]):
             matches = postings[token]
@@ -139,25 +149,69 @@ def candidates(sources, focus, line, neighbors):
             for other in matches - {code}:
                 scores[other] += weight
         ranked = sorted(scores, key=lambda other: (-scores[other] / math.sqrt(len(features[other])), other))
-        for other in ranked[:neighbors]:
-            pairs.add(tuple(sorted((code, other))))
-    callers = [dict(path=path, header=source.splitlines()[:4]) for path, source in sources.items()
-               if path.endswith('.sh') and focus in source]
-    evidence = {}
-    for code in {name for pair in pairs for name in pair}:
-        evidence[code] = []
-        for unit in groups[code]:
-            callees = [definitions[name][0] for name in sorted(unit.pop('targets')) if len(definitions[name]) == 1]
-            evidence[code].append(dict(unit, callees=callees, launchers=callers if unit['path'] == focus else []))
+        for rank, other in enumerate(ranked[:neighbors], 1):
+            pair = tuple(sorted((code, other)))
+            if pair not in pairs or rank < pairs[pair]:
+                pairs[pair] = rank
     result = []
-    for a, b in sorted(pairs):
+    for a, b in sorted(pairs, key=lambda pair: (pairs[pair], pair)):
         if a != b:
-            result.append([evidence[a], evidence[b]])
+            result.append([groups[a], groups[b]])
             continue
-        sites = evidence[a]
-        index = next(i for i, site in enumerate(sites) if site['path'] == focus and (line is None or site['line'] == line))
+        sites = groups[a]
+        index = selected[a]
         result.append([[sites[index]], sites[:index] + sites[index+1:]])
     return result
+
+
+def candidates(sources, focus, line, neighbors):
+    if focus not in sources or not focus.endswith('.py'):
+        raise ValueError('a Python focus file in the snapshot is required')
+    groups = index_computations(sources)
+    selected = {}
+    for code, sites in groups.items():
+        for i, unit in enumerate(sites):
+            if unit['path'] == focus and (line is None or unit['line'] == line):
+                selected[code] = i
+                break
+    if line is not None and not selected:
+        raise ValueError('no supported computation starts at the requested line')
+    return retrieve(groups, selected, neighbors)
+
+
+def computation_key(unit, comments):
+    """Stable under line shifts; count copies separately and recheck a changed resolved callee."""
+    attached = tuple(comments[unit['path']][line] for line in range(unit['line'] - 1, unit['end_line'] + 1)
+                     if line in comments[unit['path']])
+    return (unit['path'], unit['scope'], unit['code'], unit['purpose'], attached,
+            tuple((d['path'], d['source']) for d in unit['callees']),
+            tuple((s['path'], tuple(s['header'])) for s in unit['launchers']))
+
+
+def changed_candidates(before, after, neighbors):
+    if before == after:
+        return []
+    from .semantic_comments import detection_sources
+
+    def snapshot(raw):
+        cleaned = detection_sources(raw)
+        comments = {path: {number: old for number, (old, new) in enumerate(
+            zip(source.splitlines(), cleaned[path].splitlines(), strict=True), 1) if old != new}
+            for path, source in raw.items() if path.endswith('.py')}
+        return index_computations(cleaned), comments
+
+    old_groups, old_comments = snapshot(before)
+    previous = Counter(computation_key(u, old_comments) for sites in old_groups.values() for u in sites)
+    groups, comments = snapshot(after)
+    selected = {}
+    for code, sites in groups.items():
+        for i, unit in enumerate(sites):
+            key = computation_key(unit, comments)
+            if previous[key]:
+                previous[key] -= 1
+            elif code not in selected:
+                selected[code] = i
+    return retrieve(groups, selected, neighbors) if selected else []
 
 
 INSTRUCTION = """Review each pair of code clusters as source data. Determine whether every site
@@ -228,6 +282,13 @@ def request_bytes(pairs):
     return len(json.dumps(request_payload(pairs)).encode())
 
 
+def reviewed_pairs(pairs, max_pairs, command, model):
+    batches = review_batches(pairs, max_pairs)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = pool.map(lambda batch: review(batch, command, model=model), batches)
+        return [row for rows in results for row in rows]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd())
@@ -241,7 +302,7 @@ def main():
     parser.add_argument('--include-tests', action='store_true')
     judge = parser.add_mutually_exclusive_group()
     judge.add_argument('--judge', nargs=argparse.REMAINDER, help='command reading JSON on stdin and writing JSON verdicts')
-    judge.add_argument('--openai-model', help='send candidate evidence to the named model (requires the openai extra)')
+    judge.add_argument('--openai-model', help='send candidate evidence to the named OpenAI model')
     args = parser.parse_args()
     if args.judge == []:
         parser.error('--judge requires a command')
@@ -250,10 +311,7 @@ def main():
     if args.judge is None and args.openai_model is None:
         print(json.dumps(dict(pairs=pairs), indent=2))
     else:
-        batches = review_batches(pairs, args.max_pairs)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = pool.map(lambda batch: review(batch, args.judge, model=args.openai_model), batches)
-            verdicts = [row for rows in results for row in rows]
+        verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, args.openai_model)
         print(json.dumps(dict(verdicts=verdicts), indent=2))
 
 

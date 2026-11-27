@@ -6,3 +6,12 @@
   always_run: true
   require_serial: true
   stages: [pre-commit]
+- id: dry-audit-semantic
+  name: Semantic DRY review of changed staged computations
+  entry: dry-audit --semantic-hook
+  language: python
+  pass_filenames: false
+  always_run: true
+  require_serial: true
+  verbose: true
+  stages: [pre-commit]

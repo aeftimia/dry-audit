@@ -16,11 +16,25 @@ class Batch(BaseModel):
     verdicts: list[Verdict]
 
 
-def ask(model, instruction, evidence):
+class Explanation(BaseModel):
+    id: int
+    accepted: bool
+    reason: str
+
+
+class ExplanationBatch(BaseModel):
+    verdicts: list[Explanation]
+
+
+def ask(model, instruction, evidence, *, schema=Batch):
     with OpenAI(base_url='https://api.openai.com/v1', timeout=120, max_retries=0) as client:
         response = client.responses.parse(model=model, instructions=instruction,
-                                          input=json.dumps(evidence), text_format=Batch,
+                                          input=json.dumps(evidence), text_format=schema,
                                           max_output_tokens=3500, store=False)
     if response.output_parsed is None:
         raise ValueError(f'no structured verdict for request {response.id}, status {response.status}')
     return [row.model_dump() for row in response.output_parsed.verdicts]
+
+
+def ask_explanations(model, instruction, evidence):
+    return ask(model, instruction, evidence, schema=ExplanationBatch)

@@ -7,6 +7,9 @@ import sys
 
 UPDATE_TIMEOUT = 30
 RUN_TIMEOUT = 180
+# 240 pairs may each need a separate 180-second custom judge call: two workers
+# for detection and one for explanations. Allow 18 hours plus one hour of overhead.
+SEMANTIC_RUN_TIMEOUT = 19 * 60 * 60
 # module, development checkout, module source, source runner
 SOURCES = {
     'dry-audit': ('dry_audit.update_hooks', '.claude/hooks/dry-audit', 'src/dry_audit/update_hooks.py', 'run.py'),
@@ -69,7 +72,8 @@ def run_hook(name, arguments):
     if name != 'dry-audit':
         managed_source('dry-audit')  # Refresh this trigger; the next console invocation imports the new version.
     _, runner = selected_source(name)
-    return subprocess.run([*runner, *arguments], check=False, timeout=RUN_TIMEOUT).returncode
+    timeout = SEMANTIC_RUN_TIMEOUT if name == 'dry-audit' and arguments[:1] == ['--semantic-hook'] else RUN_TIMEOUT
+    return subprocess.run([*runner, *arguments], check=False, timeout=timeout).returncode
 
 
 def main():

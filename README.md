@@ -38,7 +38,7 @@ dry-audit-semantic --root . --revision HEAD~1 --focus entrypoints/probe.py --lin
 dry-audit-semantic --root . --staged --focus entrypoints/probe.py --openai-model MODEL
 ```
 
-Install the `openai` extra for the built-in judge. An alternative judge command
+The built-in judge uses the OpenAI SDK and reads `OPENAI_API_KEY`. An alternative judge command
 can follow `--judge`; it reads one JSON request on stdin and writes a JSON array
 of verdicts. Model mode checks the total pair count and per-batch input size before
 dispatch. Use `--max-pairs` to set the total. Invalid or missing verdicts fail the run.
@@ -47,6 +47,49 @@ configured OpenAI connection and its verdicts on invented code. The command is a
 It rebuilds its local index per invocation, covers selected forms of Python statements,
 and has no guarantee that related computations rank within the chosen neighbor count.
 Review source before transmitting candidates to an external judge.
+
+### Staged semantic hook
+
+Register `dry-audit-semantic` from this repository's pre-commit manifest.
+It runs `dry-audit --semantic-hook` against the full index and HEAD. The managed
+equivalent is `dry-audit --run-hook dry-audit --hook-args --semantic-hook`.
+The hook compares new or changed computations with neighbors across eligible files.
+Line shifts and existing copies are grandfathered. A new copy, changed callee
+excerpt, or change to an attached DRY explanation triggers a fresh comparison.
+The first commit uses an empty baseline. Tests are excluded unless `--include-tests`
+is set. Unsupported statements and related code outside the ranked neighborhood
+remain coverage limits.
+
+With candidate pairs, the hook sends the selected evidence to `gpt-5.4` using
+`OPENAI_API_KEY`. Configure `--openai-model` for another model, or pass a
+local command after `--judge`. No candidates means no judge invocation.
+The default policy reports same and divergent computations. Pre-commit
+uses verbose output so warnings appear even when the commit succeeds.
+Set hook `args: [--block, divergent]` to stop divergent pairs; add `same`
+to stop equivalent computations as well. Missing credentials, malformed
+verdicts, and a single pair exceeding the byte limit fail both policies.
+The default reviews up to 240 pairs per commit, prioritizing exact copies and
+then closest neighbors, and prints the omitted count if more qualify. The hook
+groups up to five pairs per 48,000-byte request with two concurrent detection
+workers. Each reviewed pair can also receive one explanation decision.
+Set `--neighbors` and `--max-pairs` to tune coverage and call volume.
+
+### Explanations for semantic findings
+
+A consumer can configure the staged semantic hook to stop on unresolved divergence.
+An intentional difference can be documented on the first line of a flagged statement
+or on a comment line immediately above it:
+
+```python
+# dry-ok: src/study.py::collect | The study uses training rows to keep the replay's evaluation cohort held out.
+rows = heldout(data)
+```
+
+Use the peer path and scope printed by the hook. For findings involving multiple
+occurrences, the explanations must cover every cross-cluster pair. A second judge
+assesses the explanations against both implementations and the original verdict.
+The first judge sees the code with these comments removed. A rejected explanation
+leaves the finding open. This convention applies to semantic findings only.
 
 ### Structural hook
 
