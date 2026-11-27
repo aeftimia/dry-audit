@@ -1,5 +1,7 @@
 """Small invocation trigger; uv owns Git fetching, builds and tool environments."""
 import argparse
+from functools import cache
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,8 +20,20 @@ SOURCES = {
 }
 
 
+@cache
+def repository_variables():
+    """Git lists the environment that belongs only to the invoking repository."""
+    names = subprocess.run(['git', 'rev-parse', '--local-env-vars'], check=True, capture_output=True,
+                           text=True, timeout=UPDATE_TIMEOUT).stdout.splitlines()
+    return frozenset(names)
+
+
 def command(arguments, *, check=True):
-    return subprocess.run(arguments, check=check, capture_output=True, text=True, timeout=UPDATE_TIMEOUT)
+    # Package management and developer-checkout inspection run outside the
+    # consumer. In a commit hook, git -C alone still uses its exported index.
+    local_names = repository_variables()
+    env = {key: value for key, value in os.environ.items() if key not in local_names}
+    return subprocess.run(arguments, check=check, capture_output=True, text=True, timeout=UPDATE_TIMEOUT, env=env)
 
 
 def managed_source(name):
@@ -73,6 +87,8 @@ def run_hook(name, arguments):
         managed_source('dry-audit')  # Refresh this trigger; the next console invocation imports the new version.
     _, runner = selected_source(name)
     timeout = SEMANTIC_RUN_TIMEOUT if name == 'dry-audit' and arguments[:1] == ['--semantic-hook'] else RUN_TIMEOUT
+    # The scanner itself needs the consumer's exact staged index, including
+    # a temporary index supplied by git commit --only or another caller.
     return subprocess.run([*runner, *arguments], check=False, timeout=timeout).returncode
 
 

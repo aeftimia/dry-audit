@@ -100,3 +100,55 @@ def test_update_command_defaults_to_both_sources(monkeypatch, capsys):
     updates.main()
     assert calls == list(updates.SOURCES)
     assert '/installed/dry-audit' in capsys.readouterr().out
+
+
+def test_real_commit_hook_inspects_foreign_checkout_and_preserves_consumers_partial_index(tmp_path):
+    import os
+    import shlex
+    import sys
+
+    developer = tmp_path / 'developer'
+    consumer = tmp_path / 'consumer'
+    def git(root, *args):
+        return subprocess.run(['git', '-c', 'user.name=Tester', '-c', 'user.email=test@example.com', *args],
+                              cwd=root, check=True, capture_output=True, text=True, timeout=20)
+    for root, filename in [(developer, 'module.py'), (consumer, 'selected.py')]:
+        root.mkdir()
+        git(root, 'init', '-q')
+        (root / filename).write_text('first\n')
+        git(root, 'add', '.')
+        git(root, 'commit', '-qm', 'initial')
+    git(developer, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    (consumer / 'selected.py').write_text('second\n')
+    # If the consumer blob is absent from the other checkout, the old git
+    # status fails outright. Supply the blob to reproduce the false-dirty case.
+    git(developer, 'hash-object', '-w', str(consumer / 'selected.py'))
+    (consumer / 'excluded.py').write_text('should remain staged separately\n')
+    git(consumer, 'add', 'excluded.py')
+
+    source = Path(updates.__file__).resolve().parents[1]
+    body = tmp_path / 'hook.py'
+    body.write_text("""import os, subprocess, sys
+from pathlib import Path
+from dry_audit import update_hooks as u
+repo = Path(sys.argv[1])
+assert Path(os.environ['GIT_INDEX_FILE']).is_absolute()
+u.SOURCES['dry-audit'] = ('unused', str(repo), 'module.py', 'development-runner.py')
+def inspect(command):
+    return subprocess.run(command, capture_output=True, text=True, check=True, timeout=10).stdout
+# Reproduce the original false dirty result. --no-optional-locks prevents
+# this demonstration from refreshing the consumer's index in the wrong tree.
+assert inspect(['git', '--no-optional-locks', '-C', str(repo), 'status', '--porcelain'])
+scanner = "import subprocess; assert subprocess.check_output(['git','diff','--cached','--name-only'], text=True).splitlines() == ['selected.py']"
+u.managed_source = lambda name: (repo/'module.py', [sys.executable, '-c', scanner])
+raise SystemExit(u.run_hook('dry-audit', []))
+""")
+    hook = consumer / '.git/hooks/pre-commit'
+    hook.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, str(body), str(developer)]) + '\n')
+    hook.chmod(0o755)
+    proc = subprocess.run(['git', '-c', 'user.name=Tester', '-c', 'user.email=test@example.com',
+                           'commit', '--only', '-qm', 'selected change', '--', 'selected.py'], cwd=consumer,
+                          env=os.environ | {'PYTHONPATH': str(source)}, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert git(consumer, 'diff', '--cached', '--name-only').stdout.splitlines() == ['excluded.py']
+    assert git(developer, 'status', '--porcelain').stdout == ''
