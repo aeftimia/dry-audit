@@ -242,6 +242,7 @@ def computation_key(unit, comments):
     attached = tuple(comments[unit['path']][line] for line in range(unit['line'] - 1, unit['end_line'] + 1)
                      if line in comments[unit['path']])
     return (unit['path'], unit['scope'], unit['code'], unit['purpose'], unit['scope_doc'], attached,
+            unit['context'].strip(), unit['delegation'], tuple(unit['shared_lookups']), unit['lookup_only'],
             tuple((d['path'], d['source']) for d in unit['callees']),
             tuple((s['path'], tuple(s['header']), tuple(s['invocations'])) for s in unit['launchers']))
 
@@ -269,6 +270,9 @@ def changed_candidates(before, after, neighbors):
                 previous[key] -= 1
             elif code not in selected:
                 selected[code] = i
+    for code in groups.keys() & old_groups.keys():
+        if len(groups[code]) < len(old_groups[code]):
+            selected.setdefault(code, 0)
     return retrieve(groups, selected, neighbors) if selected else []
 
 
@@ -427,15 +431,15 @@ def request_bytes(pairs):
     return len(json.dumps(request_payload(pairs)).encode())
 
 
-def reviewed_pairs(pairs, max_pairs, command, model, *, workers=DEFAULT_REVIEW_WORKERS, sources=None):
+def reviewed_pairs(pairs, max_pairs, command, model, *, workers=DEFAULT_REVIEW_WORKERS, sources=None, receipts=None):
     """Give ready explanations and primary batches the same concurrency and rate budget."""
     batches = review_batches(pairs, max_pairs)
     results = [[] for _ in batches]
     ready = deque((i, False, batch) for i, batch in enumerate(batches))
-    return run_review_jobs(ready, results, command, model, workers, sources)
+    return run_review_jobs(ready, results, command, model, workers, sources, receipts)
 
 
-def run_review_jobs(ready, results, command, model, workers, sources):
+def run_review_jobs(ready, results, command, model, workers, sources, receipts=None):
     from .semantic_comments import attach_decisions, explanation_batches, judge_explanations
 
     if workers < 1:
@@ -448,14 +452,23 @@ def run_review_jobs(ready, results, command, model, workers, sources):
         if model is not None:
             from .openai_review import ReviewSession
             session = stack.enter_context(ReviewSession(model))
+        def run_batch(is_explanation, batch):
+            if is_explanation:
+                def adjudicate():
+                    return judge_explanations(batch, command, model, session=session)
+                return receipts.run('explanation', batch, adjudicate) if receipts else adjudicate()
+            if receipts is None:
+                return review(batch, command, model=model, session=session)
+            def adjudicate_pairs():
+                rows = review(batch, command, model=model, session=session)
+                return [{key: row[key] for key in ('id', 'reason', 'verdict')} for row in rows]
+            rows = receipts.run('detection-and-confirmation', batch, adjudicate_pairs)
+            return [dict(row, clusters=batch[row['id']]) for row in rows]
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=workers))
         while ready or pending:
             while ready and len(pending) < workers:
                 i, is_explanation, batch = ready.popleft()
-                if is_explanation:
-                    future = pool.submit(judge_explanations, batch, command, model, session=session)
-                else:
-                    future = pool.submit(review, batch, command, model=model, session=session)
+                future = pool.submit(run_batch, is_explanation, batch)
                 pending[future] = (i, is_explanation)
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:

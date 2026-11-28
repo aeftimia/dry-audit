@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 
 from .scanner import head_revision, read_repository
+from .review_retry import RetryReceipts
 from .semantic import DEFAULT_REVIEW_WORKERS, changed_candidates, reviewed_pairs
 
 
@@ -39,7 +40,11 @@ def main(argv=None):
               f'will go unreviewed (--max-pairs {args.max_pairs}). Increase the limit to review them.')
         pairs = pairs[:args.max_pairs]
     model = args.openai_model if args.judge is None else None
-    verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, model, workers=args.workers, sources=staged)
+    receipts = None
+    if model is not None:
+        receipts = RetryReceipts(args.root, 'semantic-dry', staged, sorted(Path(__file__).parent.glob('*.py')), model)
+    verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, model, workers=args.workers,
+                              sources=staged, receipts=receipts)
     findings = [row for row in verdicts if row['verdict'] in ('same', 'divergent')]
     for row in findings:
         sites = ' / '.join(', '.join(f"{s['path']}:{s['line']} ({s['path']}::{s['scope']})" for s in group)

@@ -60,7 +60,7 @@ def test_old_copies_and_shifted_lines_have_no_model_cost_but_another_copy_trigge
     git(tmp_path, 'add', '.')
     assert hook(tmp_path, '--block', 'divergent').returncode == 1  # unborn HEAD
     git(tmp_path, 'commit', '-qm', 'baseline')
-    (tmp_path / 'a.py').write_text('# preserved implementation\nitems = digest(data)\n')
+    (tmp_path / 'a.py').write_text('\nitems = digest(data)\n')
     (tmp_path / 'test_x.py').write_text('items = digest(data)\n')
     git(tmp_path, 'add', '.')
     skipped = hook(tmp_path, judge='raise Exception("must not call judge")')
@@ -80,6 +80,14 @@ def test_changed_callee_and_removed_explanation_reopen_existing_comparisons():
     changed = changed_candidates(original, without_comment, 2)
     assert changed
     assert all('dry-ok:' not in str(pair) for pair in changed)
+
+
+def test_changed_enclosing_condition_reopens_a_pair():
+    source = {'a.py': 'def fee(x):\n    if x > 0:\n        return x * 2',
+              'b.py': 'def double(x):\n    return x * 2'}
+    edited = source | {'a.py': source['a.py'].replace('x > 0', 'x < 0')}
+    pair, = changed_candidates(source, edited, 12)
+    assert {site['path'] for cluster in pair for site in cluster} == set(source)
 
 
 def test_pair_quota_reports_omissions_and_checks_reviewed_pairs(tmp_path):

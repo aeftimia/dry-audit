@@ -87,7 +87,11 @@ class ReviewSession:
                     max_output_tokens=MAX_OUTPUT_TOKENS, store=False)
                 headers = raw.headers
                 pause = retry_after(headers)
-                return raw.parse()
+                result = raw.parse()
+                print(json.dumps(dict(guard='semantic-dry', stage=schema.__name__, model=result.model,
+                                      response_id=result.id, usage=result.usage.model_dump() if result.usage else None)),
+                      file=sys.stderr, flush=True)
+                return result
             except APIStatusError as error:
                 headers = error.response.headers
                 failure = error
