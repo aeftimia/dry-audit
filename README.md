@@ -71,7 +71,11 @@ of a shared rule, whether they currently agree or diverge. An accepted scoped
 verdicts, and a single pair exceeding the byte limit fail both policies.
 The default reviews up to 240 pairs per commit, prioritizing exact copies and
 then closest neighbors, and prints the omitted count if more qualify. The hook
-groups up to five pairs per 48,000-byte request. Detection and explanation
+groups up to five pairs per 48,000-byte request. The OpenAI judge sends proposed
+findings through a confirmation pass that checks ownership of the rule and
+requires a matching source expression from each cluster. A partial structured
+response retries only the missing pair IDs once, then reports any remaining gap.
+Detection, confirmation, and explanation
 requests share a worker pool and an OpenAI client for the run. Each batch's
 explanations can start as soon as its primary verdicts arrive. Output remains in
 candidate order. Use `--workers` to set the concurrency ceiling for both passes

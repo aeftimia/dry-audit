@@ -48,6 +48,18 @@ def test_invalid_verdict_is_an_error(rows):
         review([[[], []]], command)
 
 
+def test_confirmation_must_identify_code_in_each_marked_cluster(monkeypatch):
+    from dry_audit import openai_review
+
+    detector = dict(id=0, verdict='same', reason='Both check membership.')
+    confirmation = dict(detector, left_expression='dirty_paths(root)', right_expression='dirty_paths(root)')
+    replies = iter([[detector], [confirmation]])
+    monkeypatch.setattr(openai_review, 'ask', lambda *args, **kwargs: next(replies))
+    pair = [[dict(code="ROOT = Path.home() / 'out'")], [dict(code='dirty = dirty_paths(root)')]]
+    with pytest.raises(ValueError, match='unverifiable left_expression'):
+        review([pair], model='test')
+
+
 def test_preflight_rejects_oversized_inputs_and_excess_pairs():
     with pytest.raises(ValueError, match='byte'):
         review_batches([['x'*50000]], 1)

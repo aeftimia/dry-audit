@@ -7,6 +7,21 @@ from dry_audit.semantic import review
 
 
 @pytest.mark.skipif('DRY_AUDIT_LIVE_MODEL' not in os.environ, reason='explicit live judge test')
+def test_live_post_consolidation_and_units():
+    cases = [
+        ("manifest = dict(review_kind=REVIEW_KINDS[descriptive])",
+         "expected_kind = REVIEW_KINDS[descriptive]"),
+        ("checksum = s3_checksum(row)", "request = dict(ChecksumSHA256=checksum)"),
+        ("total = num_generations * prompts_per_step", "rewards = training_rewards(rows, num_generations)"),
+        ("config = GRPOConfig(report_to=['tensorboard'])", "board.logging_dir = str(out / 'tensorboard')"),
+    ]
+    pairs = [[[dict(path='example.py', scope='run', line=i, code=code)]
+              for i, code in enumerate(case, 1)] for case in cases]
+    assert [row['verdict'] for row in review(pairs, model=os.environ['DRY_AUDIT_LIVE_MODEL'])] == [
+        'independent'] * len(pairs)
+
+
+@pytest.mark.skipif('DRY_AUDIT_LIVE_MODEL' not in os.environ, reason='explicit live judge test')
 def test_live_same_divergent_and_independent_policies():
     cases = [
         ('Convert integer dollar amounts to cents.', 'cents = dollars * 100', 'amount_cents = 100 * dollars', 'same'),
@@ -28,6 +43,8 @@ def test_live_same_divergent_and_independent_policies():
         ('Score with the generation flag supplied by the row or live sampler.',
          'result = score(raw, truncated=scored_as_cut_off(old))',
          'result = score(raw, truncated=truncated)', 'independent'),
+        ('Replay the same held-out evaluation prompts, with whole groups sampled round-robin.',
+         'evaluation = stratified_limit(held_out, limit)', 'evaluation = held_out[:limit]', 'divergent'),
     ]
     pairs = [[[dict(path=f'example_{i}.py', line=1, scope='example', purpose=purpose, code=code)]
               for i, code in enumerate((a, b))] for purpose, a, b, _ in cases]

@@ -23,6 +23,15 @@ class Batch(BaseModel):
     verdicts: list[Verdict]
 
 
+class ConfirmedVerdict(Verdict):
+    left_expression: str
+    right_expression: str
+
+
+class ConfirmationBatch(BaseModel):
+    verdicts: list[ConfirmedVerdict]
+
+
 class Explanation(BaseModel):
     id: int
     accepted: bool
@@ -101,10 +110,22 @@ def ask(model, instruction, evidence, *, schema=Batch, session=None):
             return ask(model, instruction, evidence, schema=schema, session=standalone)
     if session.model != model:
         raise ValueError('a review session may only serve its configured model')
-    response = session.parse(instruction, evidence, schema)
-    if response.output_parsed is None:
-        raise ValueError(f'no structured verdict for request {response.id}, status {response.status}')
-    return [row.model_dump() for row in response.output_parsed.verdicts]
+    pending = {item['id']: item for item in evidence}
+    answers = {}
+    for attempt in range(2):
+        response = session.parse(instruction, list(pending.values()), schema)
+        if response.output_parsed is None:
+            raise ValueError(f'no structured verdict for request {response.id}, status {response.status}')
+        for row in response.output_parsed.verdicts:
+            if row.id not in pending:
+                raise ValueError(f'duplicate or unexpected verdict id {row.id} in request {response.id}')
+            answers[row.id] = row.model_dump()
+            del pending[row.id]
+        if not pending:
+            return [answers[item['id']] for item in evidence]
+        if attempt == 0:
+            print(f'Judge omitted pair IDs {sorted(pending)}; retrying those pairs once.', file=sys.stderr)
+    raise ValueError(f'judge omitted pair IDs {sorted(pending)} after retry, request {response.id}')
 
 
 def ask_explanations(model, instruction, evidence, *, session=None):

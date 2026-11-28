@@ -117,6 +117,15 @@ def mock_client(monkeypatch, responses):
     return calls, conn
 
 
+def test_partial_batch_retries_only_missing_ids(monkeypatch):
+    first = {'id': 7, 'verdict': 'independent', 'reason': 'Separate checks.'}
+    second = dict(first, id=3)
+    calls, _ = mock_client(monkeypatch, [httpx.Response(200, json=reply(row)) for row in (first, second)])
+    with api.ReviewSession('test') as session:
+        assert api.ask('test', 'Review.', [{'id': 3}, {'id': 7}], session=session) == [second, first]
+    assert json.loads(calls[1]['input']) == [{'id': 3}]
+
+
 def test_detection_and_explanations_share_sdk_connection_and_limits(monkeypatch):
     first = {'id': 0, 'verdict': 'independent', 'reason': 'Separate checks.'}
     second = {'id': 0, 'accepted': False, 'reason': 'The targets must agree.'}
@@ -124,9 +133,9 @@ def test_detection_and_explanations_share_sdk_connection_and_limits(monkeypatch)
         httpx.Response(200, headers=budget('tokens', 100000, 95000), json=reply(first)),
         httpx.Response(200, headers=budget('tokens', 100000, 85000), json=reply(second))])
     with api.ReviewSession('test') as session:
-        assert api.ask('test', 'Review code.', [], session=session) == [first]
+        assert api.ask('test', 'Review code.', [{'id': 0}], session=session) == [first]
         assert session.admission.budgets['tokens'].remaining == 95000
-        assert api.ask_explanations('test', 'Review explanation.', [], session=session) == [second]
+        assert api.ask_explanations('test', 'Review explanation.', [{'id': 0}], session=session) == [second]
         assert session.admission.budgets['tokens'].remaining == 85000
     assert conn.is_closed and len(calls) == 2
 
