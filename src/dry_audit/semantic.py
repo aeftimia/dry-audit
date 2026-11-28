@@ -337,6 +337,16 @@ def request_payload(pairs):
     return dict(instruction=INSTRUCTION + ' Output only a JSON array.', pairs=evidence)
 
 
+def detection_evidence(pair):
+    """Keep source and binding evidence; attach current display locations after review."""
+    def site_evidence(site):
+        evidence = {k: v for k, v in site.items() if k not in ('line', 'end_line')}
+        if 'callees' in site:
+            evidence['callees'] = [{k: v for k, v in callee.items() if k != 'line'} for callee in site['callees']]
+        return evidence
+    return [[site_evidence(site) for site in group] for group in pair]
+
+
 CONFIRMATION = """Independently check the proposed DRY verdict against the two clusters.
 Return same or divergent only if each marked statement owns the disputed rule. Quote a verbatim
 decision-bearing expression from the marked code on EACH side in left_expression and right_expression.
@@ -372,12 +382,13 @@ def shared_lookup_only(pair):
 
 
 def review(pairs, command=None, *, model=None, fallback_model=None, session=None, receipts=None):
-    payload = request_payload(pairs)
     if model is not None:
         from .openai_review import ConfirmationBatch, ask
+        evidence = [detection_evidence(pair) for pair in pairs]
+        payload = request_payload(evidence)
         def detect():
             return validated_rows(ask(model, INSTRUCTION, payload['pairs'], session=session), range(len(pairs)))
-        rows = receipts.run('detection', pairs, detect) if receipts else detect()
+        rows = receipts.run('detection', evidence, detect) if receipts else detect()
         proposed = [dict(payload['pairs'][row['id']], proposed=row) for row in rows
                     if row['verdict'] in ('same', 'divergent')]
         def confirm():
@@ -426,7 +437,7 @@ def review(pairs, command=None, *, model=None, fallback_model=None, session=None
             for row in decisions:
                 rows[row['id']] = row
     else:
-        result = subprocess.run(command, input=json.dumps(payload), capture_output=True, text=True,
+        result = subprocess.run(command, input=json.dumps(request_payload(pairs)), capture_output=True, text=True,
                                 check=True, timeout=180)
         rows = json.loads(result.stdout)
     return [dict(row, clusters=pairs[row['id']]) for row in validated_rows(rows, range(len(pairs)))]
@@ -474,9 +485,17 @@ def request_bytes(pairs):
 def cached_batches(pairs, baseline, receipts):
     """Partition ranked pairs into legal requests, minimizing uncached calls then uncached pairs."""
     keys = receipts.keys()
-    def cached(batch):
-        return receipts.key('detection', batch) in keys
-    if not keys or all(cached(batch) for batch in baseline):
+    if not keys:
+        return baseline
+    evidence = [detection_evidence(pair) for pair in pairs]
+    def cached(start, end):
+        return receipts.key('detection', evidence[start:end]) in keys
+    offset = 0
+    for batch in baseline:
+        if not cached(offset, offset + len(batch)):
+            break
+        offset += len(batch)
+    else:
         return baseline
     count = len(pairs)
     # costs[i] is the cheapest complete partition of pairs[i:].
@@ -489,7 +508,7 @@ def cached_batches(pairs, baseline, receipts):
             if request_bytes(batch) > MAX_BATCH_BYTES:
                 break
             calls, items, batches = costs[end]
-            miss = not cached(batch)
+            miss = not cached(i, end)
             choices.append(((calls + miss, items + miss * len(batch), batches + 1), -end))
         costs[i], negative_end = min(choices)
         ends[i] = -negative_end

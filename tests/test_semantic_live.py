@@ -54,6 +54,25 @@ def test_live_same_divergent_and_independent_policies():
     assert [r['verdict'] for r in sorted(rows, key=lambda r: r['id'])] == [c[3] for c in cases]
 
 
+@pytest.mark.skipif('DRY_AUDIT_LIVE_MODEL' not in os.environ, reason='explicit live judge test')
+def test_live_helper_clock_and_prediction_ownership():
+    cases = [
+        ('launch_duration', 'worst_minutes = deadline + overhead(root, settings)',
+         'ready', 'worst_minutes, hours = launch_duration(root, deadline, settings)', 'independent'),
+        ('watch', 'started = time.monotonic()',
+         'measure', 'elapsed = time.monotonic() - started', 'independent'),
+        ('predict', 'residual = sum((y-intercept-slope*x)**2 for x, y in samples)',
+         'predict', 'predictive = error * math.sqrt(1 + 1/len(samples) + (target-xbar)**2/spread)', 'independent'),
+        ('launch_duration', 'worst_minutes = deadline + overhead(root, settings)',
+         'ready', 'required_minutes = overhead(root, settings) + deadline', 'same'),
+    ]
+    pairs = [[[dict(path='jobs.py', scope=scope, line=n, code=code)]
+              for n, (scope, code) in enumerate(((left, a), (right, b)), 1)]
+             for left, a, right, b, _ in cases]
+    rows = review(pairs, model=os.environ['DRY_AUDIT_LIVE_MODEL'])
+    assert [row['verdict'] for row in rows] == [case[-1] for case in cases], rows
+
+
 @pytest.mark.skipif(not {'DRY_AUDIT_LIVE_MODEL', 'DRY_AUDIT_REWARDHACK_REPO'} <= os.environ.keys(),
                     reason='requires a live judge and a checkout of rewardhack history')
 @pytest.mark.parametrize(('revision', 'divergent'), [

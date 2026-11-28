@@ -86,6 +86,9 @@ requires a matching source expression from each cluster. A partial structured
 response retries only the missing pair IDs once, then reports any remaining gap.
 The staged hook shares a bounded SQLite review cache between this repository's
 worktrees. It looks up the complete ordered batch after selecting candidates.
+Detection and confirmation use the marked code, context, callee definitions
+and launcher contracts. Moving unchanged evidence to another line can reuse its
+review. Diagnostics and explanation matching use the current source locations.
 A ranked list can shift when a pair is added or removed. The hook keeps intact
 cached batches together when choosing request boundaries, preserving selection,
 order and request limits. Detection, validated confirmation and explanation

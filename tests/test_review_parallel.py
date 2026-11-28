@@ -91,6 +91,52 @@ def test_shifted_batches_and_failed_confirmation_reuse_detection(tmp_path, monke
     assert run(pairs) == shifted and not calls
 
 
+def test_cached_evidence_tracks_source_changes_but_reports_current_locations(tmp_path, monkeypatch):
+    import subprocess
+    from copy import deepcopy
+    from dry_audit import openai_review
+    from dry_audit.review_cache import ReviewCache
+
+    subprocess.run(['git', 'init', '-q', tmp_path], check=True)
+    cache = ReviewCache(tmp_path, 'semantic', [__file__], 'fixture')
+    pairs, _ = examples(1)
+    site = pairs[0][0][0]
+    site.update(end_line=2, context='if active: rows = heldout(data)',
+                callees=[dict(path='helper.py', line=9, source='def heldout(data): return data[:12]')],
+                launchers=[dict(path='run.sh', header=['# Match all evaluation draws.'], invocations=[])])
+    calls = []
+    def ask(model, instruction, evidence, **kwargs):
+        calls.append(instruction)
+        row = dict(id=0, verdict='divergent', reason='Different selection policy.')
+        if instruction == semantic.CONFIRMATION:
+            row.update(independently_implements_shared_rule=True, left_expression='heldout(data)',
+                       right_expression='train(data)')
+        return [row]
+    monkeypatch.setattr(openai_review, 'ask', ask)
+    def run(batch):
+        return semantic.review(batch, model='fixture', receipts=cache)[0]
+    run(pairs)
+    site.update(line=15, end_line=15)
+    site['callees'][0]['line'] += 5
+    calls.clear()
+    warm = run(pairs)
+    assert not calls and warm['verdict'] == 'divergent'
+    assert warm['clusters'][0][0]['line'] == 15
+    assert warm['clusters'][0][0]['callees'][0]['line'] == 14
+    for field in ('code', 'context', 'callees', 'launchers'):
+        edited = deepcopy(pairs)
+        target = edited[0][0][0]
+        if field == 'callees':
+            target[field][0]['source'] += '[::-1]'
+        elif field == 'launchers':
+            target[field][0]['header'] = ['# Replay training draws.']
+        else:
+            target[field] += ' if enabled else []'
+        calls.clear()
+        run(edited)
+        assert calls == [semantic.INSTRUCTION, semantic.CONFIRMATION], field
+
+
 @pytest.mark.parametrize('workers', [1, 2])
 def test_pipeline_shares_worker_slots_and_keeps_pair_order(monkeypatch, workers):
     pairs, sources = examples(15)
