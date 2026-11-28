@@ -126,6 +126,15 @@ def test_partial_batch_retries_only_missing_ids(monkeypatch):
     assert json.loads(calls[1]['input']) == [{'id': 3}]
 
 
+def test_unexpected_id_retries_missing_requested_pair(monkeypatch):
+    wrong = {'id': 5, 'verdict': 'independent', 'reason': 'Unrequested.'}
+    right = dict(wrong, id=0)
+    calls, _ = mock_client(monkeypatch, [httpx.Response(200, json=reply(row)) for row in (wrong, right)])
+    with api.ReviewSession('test') as session:
+        assert api.ask('test', 'Review.', [{'id': 0}], session=session) == [right]
+    assert json.loads(calls[1]['input']) == [{'id': 0}]
+
+
 def test_detection_and_explanations_share_sdk_connection_and_limits(monkeypatch):
     first = {'id': 0, 'verdict': 'independent', 'reason': 'Separate checks.'}
     second = {'id': 0, 'accepted': False, 'reason': 'The targets must agree.'}

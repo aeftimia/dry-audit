@@ -123,7 +123,12 @@ def ask(model, instruction, evidence, *, schema=Batch, session=None):
             raise ValueError(f'no structured verdict for request {response.id}, status {response.status}')
         for row in response.output_parsed.verdicts:
             if row.id not in pending:
-                raise ValueError(f'duplicate or unexpected verdict id {row.id} in request {response.id}')
+                if row.id in answers:
+                    raise ValueError(f'duplicate verdict id {row.id} in request {response.id}')
+                # fallback-ok: an out-of-range row answers no requested pair; retry every still-missing ID below.
+                print(f'Judge returned unexpected pair ID {row.id} in request {response.id}; '
+                      'retrying requested IDs still missing.', file=sys.stderr)
+                continue
             answers[row.id] = row.model_dump()
             del pending[row.id]
         if not pending:
