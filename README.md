@@ -69,6 +69,9 @@ remain coverage limits.
 With candidate pairs, the hook sends the selected evidence to `gpt-5.4-mini` using
 `OPENAI_API_KEY`. Configure `--openai-model` for another model, or pass a
 local command after `--judge`. No candidates means no judge invocation.
+`--fallback-openai-model MODEL` calls a stronger model only for a pair whose
+confirmation quote remains unverifiable after the primary model's retry. The
+stronger model's quote must pass the same exact-site check or the hook fails.
 The default policy reports same and divergent computations. Pre-commit
 uses verbose output so warnings appear even when the commit succeeds.
 Set hook `args: [--block, same, divergent]` to stop independent implementations

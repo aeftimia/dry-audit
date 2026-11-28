@@ -371,7 +371,7 @@ def shared_lookup_only(pair):
     return bool(set.intersection(*(set(map(tuple, site['shared_lookups'])) for site in sites)))
 
 
-def review(pairs, command=None, *, model=None, session=None, receipts=None):
+def review(pairs, command=None, *, model=None, fallback_model=None, session=None, receipts=None):
     payload = request_payload(pairs)
     if model is not None:
         from .openai_review import ConfirmationBatch, ask
@@ -381,9 +381,10 @@ def review(pairs, command=None, *, model=None, session=None, receipts=None):
         proposed = [dict(payload['pairs'][row['id']], proposed=row) for row in rows
                     if row['verdict'] in ('same', 'divergent')]
         def confirm():
-            def checked(items, instruction):
-                confirmed = validated_rows(ask(model, instruction, items, schema=ConfirmationBatch, session=session),
-                                           {item['id'] for item in items})
+            def checked(items, instruction, judge_model=model, judge_session=session):
+                confirmed = validated_rows(
+                    ask(judge_model, instruction, items, schema=ConfirmationBatch, session=judge_session),
+                    {item['id'] for item in items})
                 invalid = {}
                 for row in confirmed:
                     i = row['id']
@@ -408,8 +409,15 @@ def review(pairs, command=None, *, model=None, session=None, receipts=None):
                         continue
                     repaired, still_invalid = checked([item], CONFIRMATION + QUOTE_RETRY)
                     if still_invalid:
-                        i, key = next(iter(still_invalid.items()))
-                        raise ValueError(f'unverifiable {key} for semantic pair {i} after one retry')
+                        if fallback_model is None:
+                            i, key = next(iter(still_invalid.items()))
+                            raise ValueError(f'unverifiable {key} for semantic pair {i} after one retry')
+                        # fallback-ok: a second model is used only for this invalid quote; its quote is checked too.
+                        repaired, still_invalid = checked([item], CONFIRMATION + QUOTE_RETRY,
+                                                          judge_model=fallback_model, judge_session=None)
+                        if still_invalid:
+                            i, key = next(iter(still_invalid.items()))
+                            raise ValueError(f'unverifiable {key} for semantic pair {i} after stronger judge')
                     replacements[repaired[0]['id']] = repaired[0]
                 confirmed = [replacements.get(row['id'], row) for row in confirmed]
             return [{key: row[key] for key in ('id', 'reason', 'verdict')} for row in confirmed]
@@ -493,17 +501,18 @@ def cached_batches(pairs, baseline, receipts):
     return result
 
 
-def reviewed_pairs(pairs, max_pairs, command, model, *, workers=DEFAULT_REVIEW_WORKERS, sources=None, receipts=None):
+def reviewed_pairs(pairs, max_pairs, command, model, *, workers=DEFAULT_REVIEW_WORKERS, sources=None, receipts=None,
+                   fallback_model=None):
     """Give ready explanations and primary batches the same concurrency and rate budget."""
     batches = review_batches(pairs, max_pairs)
     if receipts is not None and model is not None:
         batches = cached_batches(pairs, batches, receipts)
     results = [[] for _ in batches]
     ready = deque((i, False, batch) for i, batch in enumerate(batches))
-    return run_review_jobs(ready, results, command, model, workers, sources, receipts)
+    return run_review_jobs(ready, results, command, model, workers, sources, receipts, fallback_model)
 
 
-def run_review_jobs(ready, results, command, model, workers, sources, receipts=None):
+def run_review_jobs(ready, results, command, model, workers, sources, receipts=None, fallback_model=None):
     from .semantic_comments import attach_decisions, explanation_batches, judge_explanations
 
     if workers < 1:
@@ -522,9 +531,15 @@ def run_review_jobs(ready, results, command, model, workers, sources, receipts=N
                     return judge_explanations(batch, command, model, session=session)
                 return receipts.run('explanation', batch, adjudicate) if receipts else adjudicate()
             if receipts is None:
-                return review(batch, command, model=model, session=session)
+                options = dict(model=model, session=session)
+                if fallback_model is not None:
+                    options['fallback_model'] = fallback_model
+                return review(batch, command, **options)
             if model is not None:
-                return review(batch, model=model, session=session, receipts=receipts)
+                options = dict(model=model, session=session, receipts=receipts)
+                if fallback_model is not None:
+                    options['fallback_model'] = fallback_model
+                return review(batch, **options)
             def adjudicate_pairs():
                 rows = review(batch, command, model=model, session=session)
                 return [{key: row[key] for key in ('id', 'reason', 'verdict')} for row in rows]

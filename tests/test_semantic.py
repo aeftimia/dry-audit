@@ -85,6 +85,26 @@ def test_confirmation_must_identify_code_in_each_marked_cluster(monkeypatch):
         review([pair], model='test')
 
 
+def test_stronger_judge_only_repairs_invalid_quote(monkeypatch):
+    from dry_audit import openai_review
+
+    detector = dict(id=0, verdict='same', reason='Both check membership.')
+    invalid = dict(detector, independently_implements_shared_rule=True,
+                   left_expression='absent', right_expression='right')
+    valid = dict(invalid, left_expression='left')
+    calls = []
+    replies = iter([[detector], [invalid], [invalid], [valid]])
+
+    def fake_ask(model, *args, **kwargs):
+        calls.append(model)
+        return next(replies)
+
+    monkeypatch.setattr(openai_review, 'ask', fake_ask)
+    pair = [[dict(code='left')], [dict(code='right')]]
+    assert review([pair], model='mini', fallback_model='strong')[0]['verdict'] == 'same'
+    assert calls == ['mini', 'mini', 'mini', 'strong']
+
+
 def test_preflight_rejects_oversized_inputs_and_excess_pairs():
     with pytest.raises(ValueError, match='byte'):
         review_batches([['x'*50000]], 1)

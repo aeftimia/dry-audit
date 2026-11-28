@@ -25,6 +25,8 @@ def main(argv=None):
     judge = parser.add_mutually_exclusive_group()
     judge.add_argument('--openai-model', default=DEFAULT_MODEL)
     judge.add_argument('--judge', nargs=argparse.REMAINDER, help='local judge command, last option')
+    # fallback-ok: only an unverifiable quote gets another model call; that quote must pass the same check.
+    parser.add_argument('--fallback-openai-model', help='use this model only when a confirmation quote remains invalid')
     args = parser.parse_args(argv)
     if args.judge == [] or min(args.neighbors, args.max_pairs, args.workers) < 1:
         parser.error('--judge needs a command; --neighbors, --max-pairs and --workers must be positive')
@@ -44,7 +46,7 @@ def main(argv=None):
     if model is not None:
         receipts = ReviewCache(args.root, 'semantic-dry', sorted(Path(__file__).parent.glob('*.py')), model)
     verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, model, workers=args.workers,
-                              sources=staged, receipts=receipts)
+                              sources=staged, receipts=receipts, fallback_model=args.fallback_openai_model)
     findings = [row for row in verdicts if row['verdict'] in ('same', 'divergent')]
     for row in findings:
         sites = ' / '.join(', '.join(f"{s['path']}:{s['line']} ({s['path']}::{s['scope']})" for s in group)
