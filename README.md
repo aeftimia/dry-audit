@@ -77,8 +77,11 @@ requires a matching source expression from each cluster. A partial structured
 response retries only the missing pair IDs once, then reports any remaining gap.
 The staged hook shares a bounded SQLite review cache between this repository's
 worktrees. It looks up the complete ordered batch after selecting candidates.
-A hit replays validated verdicts including required confirmations. Explanation
-reviews have separate entries. Changes to evidence, model, or reviewer code
+A ranked list can shift when a pair is added or removed. The hook keeps intact
+cached batches together when choosing request boundaries, preserving selection,
+order and request limits. Detection, validated confirmation and explanation
+have separate entries. A failed confirmation leaves detection available for
+the next attempt and still blocks the current review. Changes to evidence, model, or reviewer code
 cause misses. The cache evicts the least recently used entries. Hook output
 records hits, misses and provider-reported token usage for live requests.
 Detection, confirmation, and explanation

@@ -16,6 +16,8 @@ from .scanner import read_repository
 
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 DEFAULT_REVIEW_WORKERS = 8
+MAX_BATCH_PAIRS = 5
+MAX_BATCH_BYTES = 48000
 
 
 def bound_names(node):
@@ -366,15 +368,19 @@ def shared_lookup_only(pair):
     return bool(set.intersection(*(set(map(tuple, site['shared_lookups'])) for site in sites)))
 
 
-def review(pairs, command=None, *, model=None, session=None):
+def review(pairs, command=None, *, model=None, session=None, receipts=None):
     payload = request_payload(pairs)
     if model is not None:
         from .openai_review import ConfirmationBatch, ask
-        rows = ask(model, INSTRUCTION, payload['pairs'], session=session)
+        def detect():
+            return validated_rows(ask(model, INSTRUCTION, payload['pairs'], session=session), range(len(pairs)))
+        rows = receipts.run('detection', pairs, detect) if receipts else detect()
         proposed = [dict(payload['pairs'][row['id']], proposed=row) for row in rows
                     if row['verdict'] in ('same', 'divergent')]
-        if proposed:
-            for row in ask(model, CONFIRMATION, proposed, schema=ConfirmationBatch, session=session):
+        def confirm():
+            confirmed = validated_rows(ask(model, CONFIRMATION, proposed, schema=ConfirmationBatch, session=session),
+                                       {item['id'] for item in proposed})
+            for row in confirmed:
                 i = row['id']
                 if (not row['independently_implements_shared_rule']
                         and row['verdict'] in ('same', 'divergent')):
@@ -387,26 +393,33 @@ def review(pairs, command=None, *, model=None, session=None):
                         quote = row[key].strip()
                         if not quote or not all(quote in site['code'] for site in group):
                             raise ValueError(f'unverifiable {key} for semantic pair {i}')
-                rows[i] = {key: row[key] for key in ('id', 'reason', 'verdict')}
+            return [{key: row[key] for key in ('id', 'reason', 'verdict')} for row in confirmed]
+        if proposed:
+            decisions = receipts.run('confirmation', proposed, confirm) if receipts else confirm()
+            for row in decisions:
+                rows[row['id']] = row
     else:
         result = subprocess.run(command, input=json.dumps(payload), capture_output=True, text=True,
                                 check=True, timeout=180)
         rows = json.loads(result.stdout)
-    if not isinstance(rows, list) or len(rows) != len(pairs):
+    return [dict(row, clusters=pairs[row['id']]) for row in validated_rows(rows, range(len(pairs)))]
+
+
+def validated_rows(rows, expected_ids):
+    if not isinstance(rows, list) or len(rows) != len(expected_ids):
         raise ValueError('judge must return exactly one verdict per pair')
     seen = set()
     for row in rows:
         i = row['id']
-        if (type(i) is not int or not 0 <= i < len(pairs) or i in seen
+        if (type(i) is not int or i not in expected_ids or i in seen
                 or row['verdict'] not in ('same', 'divergent', 'independent', 'uncertain')
                 or not isinstance(row['reason'], str) or not row['reason'].strip()):
             raise ValueError('invalid or duplicate judge verdict')
         seen.add(i)
-        row['clusters'] = pairs[i]
     return sorted(rows, key=lambda row: row['id'])
 
 
-def review_batches(pairs, max_pairs, batch_bytes=48000):
+def review_batches(pairs, max_pairs, batch_bytes=MAX_BATCH_BYTES):
     """Size every request before starting any model work."""
     if max_pairs < 1 or len(pairs) > max_pairs:
         raise ValueError(f'{len(pairs)} pairs, review limit {max_pairs}; narrow the focus or change --max-pairs')
@@ -414,7 +427,7 @@ def review_batches(pairs, max_pairs, batch_bytes=48000):
     batch = []
     for pair in pairs:
         proposed = [*batch, pair]
-        if len(proposed) > 5 or request_bytes(proposed) > batch_bytes:
+        if len(proposed) > MAX_BATCH_PAIRS or request_bytes(proposed) > batch_bytes:
             if batch:
                 batches.append(batch)
             batch = [pair]
@@ -431,9 +444,41 @@ def request_bytes(pairs):
     return len(json.dumps(request_payload(pairs)).encode())
 
 
+def cached_batches(pairs, baseline, receipts):
+    """Partition ranked pairs into legal requests, minimizing uncached calls then uncached pairs."""
+    keys = receipts.keys()
+    def cached(batch):
+        return receipts.key('detection', batch) in keys
+    if not keys or all(cached(batch) for batch in baseline):
+        return baseline
+    count = len(pairs)
+    # costs[i] is the cheapest complete partition of pairs[i:].
+    costs = [(0, 0, 0)] * (count + 1)
+    ends = [0] * count
+    for i in reversed(range(count)):
+        choices = []
+        for end in range(i + 1, min(count, i + MAX_BATCH_PAIRS) + 1):
+            batch = pairs[i:end]
+            if request_bytes(batch) > MAX_BATCH_BYTES:
+                break
+            calls, items, batches = costs[end]
+            miss = not cached(batch)
+            choices.append(((calls + miss, items + miss * len(batch), batches + 1), -end))
+        costs[i], negative_end = min(choices)
+        ends[i] = -negative_end
+    result = []
+    i = 0
+    while i < count:
+        result.append(pairs[i:ends[i]])
+        i = ends[i]
+    return result
+
+
 def reviewed_pairs(pairs, max_pairs, command, model, *, workers=DEFAULT_REVIEW_WORKERS, sources=None, receipts=None):
     """Give ready explanations and primary batches the same concurrency and rate budget."""
     batches = review_batches(pairs, max_pairs)
+    if receipts is not None and model is not None:
+        batches = cached_batches(pairs, batches, receipts)
     results = [[] for _ in batches]
     ready = deque((i, False, batch) for i, batch in enumerate(batches))
     return run_review_jobs(ready, results, command, model, workers, sources, receipts)
@@ -459,6 +504,8 @@ def run_review_jobs(ready, results, command, model, workers, sources, receipts=N
                 return receipts.run('explanation', batch, adjudicate) if receipts else adjudicate()
             if receipts is None:
                 return review(batch, command, model=model, session=session)
+            if model is not None:
+                return review(batch, model=model, session=session, receipts=receipts)
             def adjudicate_pairs():
                 rows = review(batch, command, model=model, session=session)
                 return [{key: row[key] for key in ('id', 'reason', 'verdict')} for row in rows]

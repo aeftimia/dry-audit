@@ -31,8 +31,16 @@ class ReviewCache:
         with closing(sqlite3.connect(self.database, timeout=30)) as db:
             db.execute('CREATE TABLE IF NOT EXISTS reviews (key TEXT UNIQUE, answer TEXT, checksum TEXT)')
 
+    def key(self, stage, request):
+        return digest([self.reviewer, stage, request])
+
+    def keys(self):
+        """Planning hint only. run() rechecks existence and integrity under the lock."""
+        with closing(sqlite3.connect(self.database, timeout=30)) as db:
+            return {row[0] for row in db.execute('SELECT key FROM reviews')}
+
     def run(self, stage, request, review):
-        key = digest([self.reviewer, stage, request])
+        key = self.key(stage, request)
         stripe = int(key[:8], 16) % LOCK_STRIPES
         with (self.directory / f'{stripe}.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)

@@ -55,6 +55,43 @@ def test_warm_judgments_preserve_findings_order_and_explanations(tmp_path, monke
     assert calls == ['explanation']
 
 
+def test_shifted_batches_and_failed_confirmation_reuse_detection(tmp_path, monkeypatch):
+    import subprocess
+    from dry_audit import openai_review
+    from dry_audit.review_cache import ReviewCache
+
+    subprocess.run(['git', 'init', '-q', tmp_path], check=True)
+    cache = ReviewCache(tmp_path, 'semantic', [__file__], 'fixture')
+    pairs, _ = examples(16)
+    calls = []
+    bad_quote = True
+    def ask(model, instruction, evidence, **kwargs):
+        nonlocal bad_quote
+        calls.append((instruction, len(evidence)))
+        if instruction == semantic.INSTRUCTION:
+            return [dict(id=item['id'], verdict='same', reason='same rule') for item in evidence]
+        quote = 'bogus' if bad_quote else 'heldout(data)'
+        bad_quote = False
+        return [dict(id=item['id'], verdict='same', reason='confirmed', independently_implements_shared_rule=True,
+                     left_expression=quote,
+                     right_expression='train(data)') for item in evidence]
+    monkeypatch.setattr(openai_review, 'ask', ask)
+    monkeypatch.setenv('OPENAI_API_KEY', 'offline-fixture')
+    def run(selected):
+        return semantic.reviewed_pairs(selected, len(selected), None, 'fixture', workers=1, receipts=cache)
+    with pytest.raises(ValueError, match='unverifiable'):
+        run(pairs[1:])
+    rows = run(pairs[1:])
+    assert calls[:3] == [(semantic.INSTRUCTION, 5), (semantic.CONFIRMATION, 5), (semantic.CONFIRMATION, 5)]
+    calls.clear()
+    shifted = run(pairs)
+    assert calls == [(semantic.INSTRUCTION, 1), (semantic.CONFIRMATION, 1)]
+    assert [r['clusters'] for r in shifted] == pairs
+    assert shifted[1:] == rows
+    calls.clear()
+    assert run(pairs) == shifted and not calls
+
+
 @pytest.mark.parametrize('workers', [1, 2])
 def test_pipeline_shares_worker_slots_and_keeps_pair_order(monkeypatch, workers):
     pairs, sources = examples(15)
