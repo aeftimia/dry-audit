@@ -24,6 +24,7 @@ class Batch(BaseModel):
 
 
 class ConfirmedVerdict(Verdict):
+    independently_implements_shared_rule: bool
     left_expression: str
     right_expression: str
 

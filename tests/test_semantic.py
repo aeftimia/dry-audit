@@ -48,11 +48,36 @@ def test_invalid_verdict_is_an_error(rows):
         review([[[], []]], command)
 
 
+@pytest.mark.parametrize(('lookup', 'expected'), [('KINDS[mode]', True), ('KINDS[not mode]', False),
+                                                   ('OTHER[mode]', False)])
+def test_shared_mapping_has_one_encoding_owner(lookup, expected):
+    from dry_audit.semantic import index_computations, shared_lookup_only
+
+    source = {'protocol.py': "KINDS = {True: 'audit', False: 'accept'}\nOTHER = {}\n"
+              "def prepare(mode):\n    return dict(kind=KINDS[mode])\n"
+              f"def validate(mode):\n    expected = {lookup}\n"}
+    groups = index_computations(source)
+    assert shared_lookup_only([groups['return dict(kind=KINDS[mode])'], groups[f'expected = {lookup}']]) is expected
+
+
+def test_missing_shared_obligation_cannot_block(monkeypatch):
+    from dry_audit import openai_review
+
+    proposed = dict(id=0, verdict='divergent', reason='The units differ.')
+    confirmed = dict(proposed, independently_implements_shared_rule=False,
+                     left_expression='groups', right_expression='groups * size')
+    replies = iter([[proposed], [confirmed]])
+    monkeypatch.setattr(openai_review, 'ask', lambda *args, **kwargs: next(replies))
+    pair = [[dict(code='batch = groups')], [dict(code='total = groups * size')]]
+    assert review([pair], model='test')[0]['verdict'] == 'independent'
+
+
 def test_confirmation_must_identify_code_in_each_marked_cluster(monkeypatch):
     from dry_audit import openai_review
 
     detector = dict(id=0, verdict='same', reason='Both check membership.')
-    confirmation = dict(detector, left_expression='dirty_paths(root)', right_expression='dirty_paths(root)')
+    confirmation = dict(detector, independently_implements_shared_rule=True,
+                        left_expression='dirty_paths(root)', right_expression='dirty_paths(root)')
     replies = iter([[detector], [confirmation]])
     monkeypatch.setattr(openai_review, 'ask', lambda *args, **kwargs: next(replies))
     pair = [[dict(code="ROOT = Path.home() / 'out'")], [dict(code='dirty = dirty_paths(root)')]]
