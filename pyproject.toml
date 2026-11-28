@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dry-audit"
-version = "0.18.0"
+version = "0.19.0"
 description = "Review repeated policy constants and structurally similar Python functions."
 requires-python = ">=3.12"
 license = "MIT"
@@ -15,6 +15,7 @@ dependencies = ["openai>=2", "pydantic>=2"]
 [project.scripts]
 dry-audit = "dry_audit.cli:main"
 dry-audit-semantic = "dry_audit.semantic:main"
+dry-audit-semantic-retry = "dry_audit.retry:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff==0.17.5"]

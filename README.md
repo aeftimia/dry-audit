@@ -78,6 +78,17 @@ Set hook `args: [--block, same, divergent]` to stop independent implementations
 of a shared rule, whether they currently agree or diverge. An accepted scoped
 `dry-ok` explanation clears either verdict. Missing credentials, malformed
 verdicts, and a single pair exceeding the byte limit fail both policies.
+
+For a two-attempt OpenAI hook, use the installed command
+`dry-audit-semantic-retry --block same divergent` with the same model and
+review options. The first attempt prints all findings and blocks. A second
+attempt acknowledges those findings once when HEAD, the entire staged Git
+tree, hook version, source and arguments match. It skips semantic review and
+the remaining commit hooks run normally. Each worktree records its own
+acknowledgment. The underlying model review cache is shared across worktrees.
+Review errors do not issue an acknowledgment. Local `--judge` commands use
+the ordinary semantic hook policy.
+
 The default reviews up to 240 pairs per commit, prioritizing exact copies and
 then closest neighbors, and prints the omitted count if more qualify. The hook
 groups up to five pairs per 48,000-byte request. The OpenAI judge sends proposed
