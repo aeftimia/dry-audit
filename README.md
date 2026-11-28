@@ -48,6 +48,12 @@ It rebuilds its local index per invocation, covers selected forms of Python stat
 and has no guarantee that related computations rank within the chosen neighbor count.
 Review source before transmitting candidates to an external judge.
 
+To test the historical Qwen bug, set `DRY_AUDIT_REWARDHACK_REPO` to a local rewardhack
+checkout containing its history and `DRY_AUDIT_LIVE_MODEL` to the judge under test.
+Run `pytest tests/test_semantic_live.py -k historical_qwen`. This sends the retrieved
+source evidence for both pinned revisions to the judge. The prefix-selection bug
+should produce a blocking divergence and the corrected stratified replay should clear it.
+
 ### Staged semantic hook
 
 Register `dry-audit-semantic` from this repository's pre-commit manifest.

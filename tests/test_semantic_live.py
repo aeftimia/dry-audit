@@ -1,9 +1,11 @@
-"""Set DRY_AUDIT_LIVE_MODEL to exercise the optional OpenAI judge on invented examples."""
+"""Opt-in live judge tests on fixtures and the historical Qwen replay regression."""
 import os
+from pathlib import Path
 
 import pytest
 
-from dry_audit.semantic import review
+from dry_audit.scanner import read_repository
+from dry_audit.semantic import candidates, review, reviewed_pairs
 
 
 @pytest.mark.skipif('DRY_AUDIT_LIVE_MODEL' not in os.environ, reason='explicit live judge test')
@@ -50,3 +52,26 @@ def test_live_same_divergent_and_independent_policies():
               for i, code in enumerate((a, b))] for purpose, a, b, _ in cases]
     rows = review(pairs, model=os.environ['DRY_AUDIT_LIVE_MODEL'])
     assert [r['verdict'] for r in sorted(rows, key=lambda r: r['id'])] == [c[3] for c in cases]
+
+
+@pytest.mark.skipif(not {'DRY_AUDIT_LIVE_MODEL', 'DRY_AUDIT_REWARDHACK_REPO'} <= os.environ.keys(),
+                    reason='requires a live judge and a checkout of rewardhack history')
+@pytest.mark.parametrize(('revision', 'divergent'), [
+    pytest.param('bf8448628bfb1a11e8bcefff4c74011f1b210ecd', True, id='prefix-bug'),
+    pytest.param('7a85d4b41c518792812799ac14c68d369cfab8a8', False, id='stratified-fix'),
+])
+def test_historical_qwen_replay(revision, divergent):
+    sources, _ = read_repository(Path(os.environ['DRY_AUDIT_REWARDHACK_REPO']), revision=revision)
+    # Both revisions assign the replay population here. Preserve the normal neighboring pairs and batches.
+    pairs = candidates(sources, 'entrypoints/qwen_length_measure.py', 33, 12)
+    def is_trainer_comparison(pair):
+        return any(site['path'] == 'src/rewardhack/hf_grpo.py' and site['scope'] == 'run'
+                   and site['code'].startswith('evaluation = stratified_limit(')
+                   for group in pair for site in group)
+    assert sum(map(is_trainer_comparison, pairs)) == 1, 'trainer comparison missing or ambiguous'
+    rows = reviewed_pairs(pairs, len(pairs), None, os.environ['DRY_AUDIT_LIVE_MODEL'], sources=sources)
+    comparison, = [row for row in rows if is_trainer_comparison(row['clusters'])]
+    if divergent:
+        assert comparison['verdict'] == 'divergent' and not comparison['explanation_accepted'], comparison['reason']
+    else:
+        assert comparison['verdict'] == 'independent', comparison['reason']
