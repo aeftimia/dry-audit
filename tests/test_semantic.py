@@ -156,7 +156,7 @@ def test_shadowed_module_import_is_not_an_argument_implementation():
     assert pair[1][0]['callees'][0]['path'] == 'helper.py'
 
 
-def test_launcher_changes_reopen_only_the_experiment_contract():
+def test_launcher_edits_alone_do_not_schedule_pre_commit_pairs():
     from dry_audit.semantic import changed_candidates
 
     original = {'probe.py': 'tasks = select(rows, limit=12)',
@@ -166,8 +166,8 @@ def test_launcher_changes_reopen_only_the_experiment_contract():
     script = original['run.sh']
     logging = original | {'run.sh': script.replace('deadline: 10', 'deadline: 20').replace('log bootstrap', 'log install')}
     assert not changed_candidates(original, logging, 2)
-    assert changed_candidates(original, original | {'run.sh': script.replace('--limit 12', '--limit 24')}, 2)
-    assert changed_candidates(original, original | {'run.sh': script.replace('held-out draws', 'training draws')}, 2)
+    assert not changed_candidates(original, original | {'run.sh': script.replace('--limit 12', '--limit 24')}, 2)
+    assert not changed_candidates(original, original | {'run.sh': script.replace('held-out draws', 'training draws')}, 2)
 
 
 def test_evidence_includes_the_guard_after_settings_extraction():
@@ -198,13 +198,14 @@ def test_replay_evidence_includes_selection_definition_and_launcher_contract():
     assert rows[0]['launchers'][0]['header'][0] == '# Replay the training evaluation'
 
 
-def test_changed_caller_contract_reopens_an_unchanged_computation():
+def test_full_scan_sees_the_current_caller_contract_with_unchanged_statements():
     from dry_audit.semantic import changed_candidates
 
     source = {'trial.py': 'def sample(tasks):\n    """Explore a sample."""\n    return tasks[:12]',
               'baseline.py': 'def evaluate(tasks):\n    return stratify(tasks, 12)'}
     after = dict(source, **{'trial.py': source['trial.py'].replace('Explore a sample.',
                                                                   'Replay the baseline evaluation.')})
-    pair, = changed_candidates(source, after, 1)
+    assert not changed_candidates(source, after, 1)
+    pair, = changed_candidates({}, after, 1)
     caller, = [site for group in pair for site in group if site['path'] == 'trial.py']
     assert caller['scope_doc'] == 'Replay the baseline evaluation.'

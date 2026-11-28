@@ -36,7 +36,15 @@ evidence and proposes same-policy or divergent-policy matches, with a reason.
 dry-audit-semantic --root . --staged --focus entrypoints/probe.py
 dry-audit-semantic --root . --revision HEAD~1 --focus entrypoints/probe.py --line 33
 dry-audit-semantic --root . --staged --focus entrypoints/probe.py --openai-model MODEL
+dry-audit-semantic --root . --full-scan
+dry-audit-semantic --root . --full-scan --openai-model gpt-5.4-mini
 ```
+
+`--full-scan` selects every indexed computation in the working tree, including on
+a clean checkout. Use `--staged` or `--revision REV` to choose another snapshot.
+The first full-scan example prints ranked pairs locally. The second reviews all
+retrieved pairs and uses the repository's shared review cache. Use `--max-pairs N`
+to refuse a model run that would exceed your budget before making any requests.
 
 The built-in judge uses the OpenAI SDK and reads `OPENAI_API_KEY`. An alternative judge command
 can follow `--judge`; it reads one JSON request on stdin and writes a JSON array
@@ -59,9 +67,12 @@ should produce a blocking divergence and the corrected stratified replay should 
 Register `dry-audit-semantic` from this repository's pre-commit manifest.
 It runs `dry-audit --semantic-hook` against the full index and HEAD. The managed
 equivalent is `dry-audit --run-hook dry-audit --hook-args --semantic-hook`.
-The hook compares new or changed computations with neighbors across eligible files.
-Line shifts and existing copies are grandfathered. A new copy, changed callee
-excerpt, or change to an attached DRY explanation triggers a fresh comparison.
+Every pair must include a computation added or edited in the staged index relative
+to HEAD. Its counterpart can be anywhere in the indexed repository. The hook
+counts normalized statements per file and scope, so an additional copy qualifies.
+Formatting, nearby comments and deletions alone do not reopen unchanged pairs.
+Use the standalone full scan for a change that affects only a launcher, an enclosing
+condition or the contract of an unchanged caller.
 The first commit uses an empty baseline. Tests are excluded unless `--include-tests`
 is set. Unsupported statements and related code outside the ranked neighborhood
 remain coverage limits.

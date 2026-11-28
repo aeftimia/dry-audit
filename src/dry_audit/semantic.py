@@ -239,42 +239,25 @@ def candidates(sources, focus, line, neighbors):
     return retrieve(groups, selected, neighbors)
 
 
-def computation_key(unit, comments):
-    """Stable under line shifts; count copies separately and recheck a changed resolved callee."""
-    attached = tuple(comments[unit['path']][line] for line in range(unit['line'] - 1, unit['end_line'] + 1)
-                     if line in comments[unit['path']])
-    return (unit['path'], unit['scope'], unit['code'], unit['purpose'], unit['scope_doc'], attached,
-            unit['context'].strip(), unit['delegation'], tuple(unit['shared_lookups']), unit['lookup_only'],
-            tuple((d['path'], d['source']) for d in unit['callees']),
-            tuple((s['path'], tuple(s['header']), tuple(s['invocations'])) for s in unit['launchers']))
-
-
 def changed_candidates(before, after, neighbors):
+    """Anchor each pair to an added or edited computation, counting copies within each file and scope."""
     if before == after:
         return []
     from .semantic_comments import detection_sources
 
-    def snapshot(raw):
-        cleaned = detection_sources(raw)
-        comments = {path: {number: old for number, (old, new) in enumerate(
-            zip(source.splitlines(), cleaned[path].splitlines(), strict=True), 1) if old != new}
-            for path, source in raw.items() if path.endswith('.py')}
-        return index_computations(cleaned), comments
-
-    old_groups, old_comments = snapshot(before)
-    previous = Counter(computation_key(u, old_comments) for sites in old_groups.values() for u in sites)
-    groups, comments = snapshot(after)
+    old_groups = index_computations(detection_sources(before))
+    previous = Counter((site['path'], site['scope'], code)
+                       for code, sites in old_groups.items() for site in sites)
+    groups = index_computations(detection_sources(after))
     selected = {}
     for code, sites in groups.items():
-        for i, unit in enumerate(sites):
-            key = computation_key(unit, comments)
+        for i, site in enumerate(sites):
+            key = site['path'], site['scope'], code
             if previous[key]:
                 previous[key] -= 1
-            elif code not in selected:
+            else:
                 selected[code] = i
-    for code in groups.keys() & old_groups.keys():
-        if len(groups[code]) < len(old_groups[code]):
-            selected.setdefault(code, 0)
+                break
     return retrieve(groups, selected, neighbors) if selected else []
 
 
@@ -592,24 +575,35 @@ def main():
     snapshot = parser.add_mutually_exclusive_group()
     snapshot.add_argument('--revision')
     snapshot.add_argument('--staged', action='store_true')
-    parser.add_argument('--focus', required=True, help='repository-relative Python path')
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--focus', help='repository-relative Python path')
+    selection.add_argument('--full-scan', action='store_true', help='find neighbors for every indexed computation')
     parser.add_argument('--line', type=int, help='select a single statement by its starting line')
     parser.add_argument('--neighbors', type=int, default=12)
     parser.add_argument('--workers', type=int, default=DEFAULT_REVIEW_WORKERS, help='maximum concurrent judge requests')
-    parser.add_argument('--max-pairs', type=int, default=60, help='maximum pairs submitted per invocation')
+    parser.add_argument('--max-pairs', type=int, help='refuse reviews above this limit (default 60 for --focus)')
     parser.add_argument('--include-tests', action='store_true')
     judge = parser.add_mutually_exclusive_group()
     judge.add_argument('--judge', nargs=argparse.REMAINDER, help='command reading JSON on stdin and writing JSON verdicts')
     judge.add_argument('--openai-model', help='send candidate evidence to the named OpenAI model')
     args = parser.parse_args()
-    if args.judge == [] or args.workers < 1:
-        parser.error('--judge requires a command and --workers must be positive')
+    if args.judge == [] or min(args.workers, args.neighbors) < 1 or (args.max_pairs is not None and args.max_pairs < 1):
+        parser.error('--judge needs a command; --workers, --neighbors and --max-pairs must be positive')
+    if args.full_scan and args.line is not None:
+        parser.error('--line requires --focus')
     sources, _ = read_repository(args.root, revision=args.revision, staged=args.staged, include_tests=args.include_tests)
-    pairs = candidates(sources, args.focus, args.line, args.neighbors)
+    pairs = (changed_candidates({}, sources, args.neighbors) if args.full_scan
+             else candidates(sources, args.focus, args.line, args.neighbors))
     if args.judge is None and args.openai_model is None:
         print(json.dumps(dict(pairs=pairs), indent=2))
     else:
-        verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, args.openai_model, workers=args.workers)
+        default_limit = max(1, len(pairs)) if args.full_scan else 60
+        receipts = None
+        if args.full_scan and args.openai_model is not None:
+            from .review_cache import ReviewCache
+            receipts = ReviewCache(args.root, 'semantic-dry', sorted(Path(__file__).parent.glob('*.py')), args.openai_model)
+        verdicts = reviewed_pairs(pairs, args.max_pairs or default_limit, args.judge, args.openai_model, workers=args.workers,
+                                  receipts=receipts, sources=sources if args.full_scan else None)
         print(json.dumps(dict(verdicts=verdicts), indent=2))
 
 
