@@ -80,8 +80,8 @@ def test_shifted_batches_and_failed_confirmation_reuse_detection(tmp_path, monke
     def run(selected):
         return semantic.reviewed_pairs(selected, len(selected), None, 'fixture', workers=1, receipts=cache)
     rows = run(pairs[1:])
-    assert calls[:3] == [(semantic.INSTRUCTION, 5), (semantic.CONFIRMATION, 5),
-                         (semantic.CONFIRMATION + semantic.QUOTE_RETRY, 5)]
+    assert calls[:2] == [(semantic.INSTRUCTION, 5), (semantic.CONFIRMATION, 5)]
+    assert calls[2:7] == [(semantic.CONFIRMATION + semantic.QUOTE_RETRY, 1)] * 5
     calls.clear()
     shifted = run(pairs)
     assert calls == [(semantic.INSTRUCTION, 1), (semantic.CONFIRMATION, 1)]
