@@ -79,10 +79,9 @@ def test_shifted_batches_and_failed_confirmation_reuse_detection(tmp_path, monke
     monkeypatch.setenv('OPENAI_API_KEY', 'offline-fixture')
     def run(selected):
         return semantic.reviewed_pairs(selected, len(selected), None, 'fixture', workers=1, receipts=cache)
-    with pytest.raises(ValueError, match='unverifiable'):
-        run(pairs[1:])
     rows = run(pairs[1:])
-    assert calls[:3] == [(semantic.INSTRUCTION, 5), (semantic.CONFIRMATION, 5), (semantic.CONFIRMATION, 5)]
+    assert calls[:3] == [(semantic.INSTRUCTION, 5), (semantic.CONFIRMATION, 5),
+                         (semantic.CONFIRMATION + semantic.QUOTE_RETRY, 5)]
     calls.clear()
     shifted = run(pairs)
     assert calls == [(semantic.INSTRUCTION, 1), (semantic.CONFIRMATION, 1)]

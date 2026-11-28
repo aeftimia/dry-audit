@@ -78,10 +78,10 @@ def test_confirmation_must_identify_code_in_each_marked_cluster(monkeypatch):
     detector = dict(id=0, verdict='same', reason='Both check membership.')
     confirmation = dict(detector, independently_implements_shared_rule=True,
                         left_expression='dirty_paths(root)', right_expression='dirty_paths(root)')
-    replies = iter([[detector], [confirmation]])
+    replies = iter([[detector], [confirmation], [confirmation]])
     monkeypatch.setattr(openai_review, 'ask', lambda *args, **kwargs: next(replies))
     pair = [[dict(code="ROOT = Path.home() / 'out'")], [dict(code='dirty = dirty_paths(root)')]]
-    with pytest.raises(ValueError, match='unverifiable left_expression'):
+    with pytest.raises(ValueError, match='unverifiable left_expression.*after one retry'):
         review([pair], model='test')
 
 
