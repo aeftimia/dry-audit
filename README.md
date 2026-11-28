@@ -60,7 +60,7 @@ The first commit uses an empty baseline. Tests are excluded unless `--include-te
 is set. Unsupported statements and related code outside the ranked neighborhood
 remain coverage limits.
 
-With candidate pairs, the hook sends the selected evidence to `gpt-5.4` using
+With candidate pairs, the hook sends the selected evidence to `gpt-5.4-mini` using
 `OPENAI_API_KEY`. Configure `--openai-model` for another model, or pass a
 local command after `--judge`. No candidates means no judge invocation.
 The default policy reports same and divergent computations. Pre-commit

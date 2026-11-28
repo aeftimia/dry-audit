@@ -7,7 +7,7 @@ from .review_cache import ReviewCache
 from .semantic import DEFAULT_REVIEW_WORKERS, changed_candidates, reviewed_pairs
 
 
-DEFAULT_MODEL = 'gpt-5.4'
+DEFAULT_MODEL = 'gpt-5.4-mini'
 
 
 def main(argv=None):
