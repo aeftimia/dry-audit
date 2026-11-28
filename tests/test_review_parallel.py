@@ -28,6 +28,33 @@ def decisions(batch):
     return [dict(id=request['id'], accepted=True, reason=request['finding']) for request in reversed(batch)]
 
 
+def test_warm_judgments_preserve_findings_order_and_explanations(tmp_path, monkeypatch):
+    import subprocess
+    from dry_audit.review_cache import ReviewCache
+
+    subprocess.run(['git', 'init', '-q', tmp_path], check=True)
+    cache = ReviewCache(tmp_path, 'semantic', [__file__], 'fixture')
+    pairs, sources = examples(6)
+    calls = []
+    def review(batch, *args, **kwargs):
+        calls.append('primary')
+        return findings(batch)
+    def explain(batch, *args, **kwargs):
+        calls.append('explanation')
+        return decisions(batch)
+    monkeypatch.setattr(semantic, 'review', review)
+    monkeypatch.setattr(semantic_comments, 'judge_explanations', explain)
+    def run():
+        return semantic.reviewed_pairs(pairs, len(pairs), ['fixture'], None, sources=sources, receipts=cache)
+    cold = run()
+    assert calls.count('primary') == calls.count('explanation') == 2
+    calls.clear()
+    assert run() == cold and not calls
+    sources['replay_0.py'] = sources['replay_0.py'].replace('holdout', 'validation set')
+    run()
+    assert calls == ['explanation']
+
+
 @pytest.mark.parametrize('workers', [1, 2])
 def test_pipeline_shares_worker_slots_and_keeps_pair_order(monkeypatch, workers):
     pairs, sources = examples(15)

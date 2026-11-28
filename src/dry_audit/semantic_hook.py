@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from .scanner import head_revision, read_repository
-from .review_retry import RetryReceipts
+from .review_cache import ReviewCache
 from .semantic import DEFAULT_REVIEW_WORKERS, changed_candidates, reviewed_pairs
 
 
@@ -42,7 +42,7 @@ def main(argv=None):
     model = args.openai_model if args.judge is None else None
     receipts = None
     if model is not None:
-        receipts = RetryReceipts(args.root, 'semantic-dry', staged, sorted(Path(__file__).parent.glob('*.py')), model)
+        receipts = ReviewCache(args.root, 'semantic-dry', sorted(Path(__file__).parent.glob('*.py')), model)
     verdicts = reviewed_pairs(pairs, args.max_pairs, args.judge, model, workers=args.workers,
                               sources=staged, receipts=receipts)
     findings = [row for row in verdicts if row['verdict'] in ('same', 'divergent')]

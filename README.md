@@ -75,6 +75,12 @@ groups up to five pairs per 48,000-byte request. The OpenAI judge sends proposed
 findings through a confirmation pass that checks ownership of the rule and
 requires a matching source expression from each cluster. A partial structured
 response retries only the missing pair IDs once, then reports any remaining gap.
+The staged hook shares a bounded SQLite review cache between this repository's
+worktrees. It looks up the complete ordered batch after selecting candidates.
+A hit replays validated verdicts including required confirmations. Explanation
+reviews have separate entries. Changes to evidence, model, or reviewer code
+cause misses. The cache evicts the least recently used entries. Hook output
+records hits, misses and provider-reported token usage for live requests.
 Detection, confirmation, and explanation
 requests share a worker pool and an OpenAI client for the run. Each batch's
 explanations can start as soon as its primary verdicts arrive. Output remains in

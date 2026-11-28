@@ -71,7 +71,7 @@ class ReviewSession:
         self.client.close()
 
     def parse(self, instruction, evidence, schema):
-        data = json.dumps(evidence)
+        data = json.dumps(evidence, sort_keys=True)
         # UTF-8 byte lengths give conservative input reservations across model
         # tokenizers without downloading a vocabulary or making a counting call.
         schema_bytes = json.dumps(schema.model_json_schema()).encode()
