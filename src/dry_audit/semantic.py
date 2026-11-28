@@ -70,21 +70,27 @@ def module_bindings(tree, path):
 
 def computations(path, source, tree, bindings):
     purpose = ast.get_docstring(tree)
-    scopes = {tree: ('<module>', bindings, None, frozenset())}
+    scopes = {tree: ('<module>', bindings, None, frozenset(), {})}
     lines = source.splitlines()
     for node in ast.walk(tree):
-        scope, visible, contract, forwarded = scopes[node]
+        scope, visible, contract, forwarded, local_helpers = scopes[node]
         if isinstance(node, SCOPES):
             scope = '<lambda>' if isinstance(node, ast.Lambda) else node.name
             contract = None if isinstance(node, ast.Lambda) else ast.get_docstring(node)
             shadowed = {name for child in ast.iter_child_nodes(node) for name in bound_names(child)}
             visible = {name: target for name, target in visible.items() if name not in shadowed}
             forwarded = frozenset()
+            local_helpers = {}
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                writes = {name for statement in node.body for name in bound_names(statement)}
-                forwarded = {arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)} - writes
+                writes = Counter(name for statement in node.body for name in bound_names(statement))
+                nonlocal_names = {name for child in ast.walk(node) if isinstance(child, ast.Nonlocal)
+                                  for name in child.names}
+                local_helpers = {statement.name: (path, statement.lineno) for statement in node.body
+                                 if isinstance(statement, ast.FunctionDef) and not statement.decorator_list
+                                 and writes[statement.name] == 1 and statement.name not in nonlocal_names}
+                forwarded = {arg.arg for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)} - writes.keys()
         for child in ast.iter_child_nodes(node):
-            scopes[child] = scope, visible, contract, forwarded
+            scopes[child] = scope, visible, contract, forwarded, local_helpers
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.Return)) and isinstance(
                 node.value, (ast.Call, ast.BinOp, ast.Compare, ast.ListComp, ast.DictComp, ast.Subscript)):
             # A lambda/comprehension inside this statement can also shadow a module binding.
@@ -104,9 +110,11 @@ def computations(path, source, tree, bindings):
             plain_result = isinstance(node, ast.Return) or (
                 isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name))
             if (plain_result and isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
-                    and value.func.id in visible and not value.keywords
+                    and not value.keywords
                     and all(isinstance(arg, ast.Name) and arg.id in forwarded for arg in value.args)):
-                delegation = (visible[value.func.id], tuple(arg.id for arg in value.args))
+                helper = local_helpers.get(value.func.id) or visible.get(value.func.id)
+                if helper is not None:
+                    delegation = (helper, tuple(arg.id for arg in value.args))
             yield dict(path=path, line=node.lineno, end_line=node.end_lineno, scope=scope, code=ast.unparse(node), targets=targets,
                        delegation=delegation,
                        purpose=purpose[:500] if purpose is not None else None,
@@ -154,7 +162,7 @@ def index_computations(sources):
     for members in groups.values():
         for unit in members:
             delegation = unit['delegation']
-            if delegation is not None and len(definitions[delegation[0]]) != 1:
+            if delegation is not None and isinstance(delegation[0], str) and len(definitions[delegation[0]]) != 1:
                 unit['delegation'] = None
             unit['callees'] = [definitions[name][0] for name in sorted(unit.pop('targets')) if len(definitions[name]) == 1]
             unit['launchers'] = callers[unit['path']]

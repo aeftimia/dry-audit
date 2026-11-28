@@ -19,6 +19,15 @@ def test_only_equivalent_resolved_forwarding_is_omitted(other, reviewed):
     assert bool(candidates(source, 'gate.py', 4, 2)) is reviewed
 
 
+def test_repeated_measurement_through_one_local_helper_is_omitted():
+    source = {'probe.py': 'def verify():\n'
+                          '    def sample():\n        return backend.generate()\n'
+                          '    first = sample()\n    load_other_model()\n    second = sample()\n'}
+    assert not candidates(source, 'probe.py', 4, 2)
+    rebound = {'probe.py': source['probe.py'].replace('load_other_model()', 'sample = other_sampler')}
+    assert candidates(rebound, 'probe.py', 4, 2)
+
+
 def test_statement_retrieval_groups_equivalent_copies_and_includes_module_scope():
     source = {'probe.py': "tasks = select_tasks('evaluation', limit=12)",
               'trainer.py': "def before():\n    tasks = stratified_limit(evaluation_tasks(), limit)",
