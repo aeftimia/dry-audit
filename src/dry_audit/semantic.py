@@ -119,7 +119,7 @@ def computations(path, source, tree, bindings):
                        delegation=delegation,
                        purpose=purpose[:500] if purpose is not None else None,
                        scope_doc=contract[:500] if contract is not None else None,
-                       context='\n'.join(lines[max(0, node.lineno-4):node.end_lineno+1]))
+                       context='\n'.join(lines[max(0, node.lineno-4):node.end_lineno+6]))
 
 
 def terms(code):

@@ -113,6 +113,23 @@ def test_launcher_changes_reopen_only_the_experiment_contract():
     assert changed_candidates(original, original | {'run.sh': script.replace('held-out draws', 'training draws')}, 2)
 
 
+def test_evidence_includes_the_guard_after_settings_extraction():
+    from dry_audit.semantic import index_computations
+
+    source = {'launch.py': 'def launch(root):\n'
+                           '    settings = driver_settings(os.environ)\n'
+                           '    prepare(root)\n'
+                           '    with lock(root):\n'
+                           '        record, problems = checked_launch_record(root, settings=settings)\n'
+                           '        if problems:\n'
+                           '            raise ValueError(problems)\n'
+                           "        settings = record['settings']\n"}
+    site, = index_computations(source)['settings = driver_settings(os.environ)']
+    assert 'checked_launch_record(root, settings=settings)' in site['context']
+    assert 'raise ValueError(problems)' in site['context']
+    assert "settings = record['settings']" in site['context']
+
+
 def test_replay_evidence_includes_selection_definition_and_launcher_contract():
     sources = {'probe.py': 'from tasks import choose\nitems = choose(tasks, limit)',
                'trainer.py': 'items = balanced(tasks, limit)',
